@@ -55,10 +55,16 @@ const OpenOrders = ({ orders = [], onUpdate }) => {
             const userInfo = localStorage.getItem("userInfo");
             const user = userInfo ? JSON.parse(userInfo) : null;
             const userId = user ? user._id : null;
+            const token = user ? user.token : null;
+
+            const headers = { 'Content-Type': 'application/json' };
+            if (token) {
+                headers['Authorization'] = `Bearer ${token}`;
+            }
 
             const response = await fetch(`${API_URL}/api/order/cancel`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers,
                 body: JSON.stringify({ orderId, userId })
             });
             const data = await response.json();
@@ -88,10 +94,16 @@ const OpenOrders = ({ orders = [], onUpdate }) => {
             const userInfo = localStorage.getItem("userInfo");
             const user = userInfo ? JSON.parse(userInfo) : null;
             const userId = user ? user._id : null;
+            const token = user ? user.token : null;
+
+            const headers = { 'Content-Type': 'application/json' };
+            if (token) {
+                headers['Authorization'] = `Bearer ${token}`;
+            }
 
             const response = await fetch(`${API_URL}/api/order/modify`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers,
                 body: JSON.stringify({
                     ...modifiedData,
                     userId

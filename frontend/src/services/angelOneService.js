@@ -271,9 +271,18 @@ export const searchInstrumentsAPI = async (query) => {
  */
 export const placeOrder = async (orderDetails) => {
     try {
+        const userInfo = localStorage.getItem("userInfo");
+        const user = userInfo ? JSON.parse(userInfo) : null;
+        const token = user ? user.token : null;
+
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) {
+            headers['Authorization'] = `Bearer ${token}`;
+        }
+
         const response = await fetch(`${API_BASE_URL}/api/order/placeOrder`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers,
             body: JSON.stringify(orderDetails)
         });
 

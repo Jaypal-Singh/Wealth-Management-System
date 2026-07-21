@@ -31,6 +31,7 @@ function Orders() {
                 const userInfo = localStorage.getItem("userInfo");
                 const user = userInfo ? JSON.parse(userInfo) : null;
                 const userId = user ? user._id : null;
+                const token = user ? user.token : null;
 
                 if (!userId) {
                     setError("User not logged in");
@@ -38,7 +39,14 @@ function Orders() {
                     return;
                 }
 
-                const response = await fetch(`${API_URL}/api/order/history?userId=${userId}&v=${refreshKey}`); // Add refreshKey to URL to bypass cache/ensure fetch
+                const headers = {};
+                if (token) {
+                    headers['Authorization'] = `Bearer ${token}`;
+                }
+
+                const response = await fetch(`${API_URL}/api/order/history?userId=${userId}&v=${refreshKey}`, {
+                    headers
+                }); // Add refreshKey to URL to bypass cache/ensure fetch
                 const data = await response.json();
 
                 if (data.success) {

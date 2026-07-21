@@ -101,6 +101,31 @@ function OptionChain({ initialUnderlying }) {
   // Watchlist picker
   const [allWatchlists, setAllWatchlists] = useState([]);
   const [watchlistPicker, setWatchlistPicker] = useState(null); // { optRaw, optLive }
+  const [strategySignal, setStrategySignal] = useState(null);
+  const [strategyLoading, setStrategyLoading] = useState(false);
+  const [strategyRefreshKey, setStrategyRefreshKey] = useState(0);
+  const [autoTradeActive, setAutoTradeActive] = useState(false);
+  const [activeTrade, setActiveTrade] = useState(null);
+
+  const handleToggleAutoTrade = async () => {
+    try {
+      const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
+      const token = userInfo?.token;
+      if (!token) return;
+      const res = await fetch(`${API_BASE_URL}/api/strategy/auto-trade/toggle`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ enabled: !autoTradeActive })
+      });
+      const data = await res.json();
+      if (data.success) {
+        setAutoTradeActive(data.auto_trade_enabled);
+        showToast(data.message);
+      }
+    } catch (e) {
+      console.error("Failed to toggle auto trade:", e);
+    }
+  };
 
   useEffect(() => {
     const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
@@ -110,6 +135,41 @@ function OptionChain({ initialUnderlying }) {
       .then(data => { if (Array.isArray(data)) setAllWatchlists(data); })
       .catch(() => { });
   }, []);
+
+  useEffect(() => {
+    if (!underlyingName || !expiry) return;
+    
+    const fetchStrategySignal = async () => {
+      setStrategyLoading(true);
+      try {
+        const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
+        const token = userInfo?.token;
+        const headers = {};
+        if (token) {
+          headers['Authorization'] = `Bearer ${token}`;
+        }
+        
+        const response = await fetch(`${API_BASE_URL}/api/strategy/signal?name=${underlyingName}&expirydate=${expiry}`, {
+          headers
+        });
+        const data = await response.json();
+        if (data.success) {
+          setStrategySignal(data);
+          if (data.auto_trade_active !== undefined) setAutoTradeActive(data.auto_trade_active);
+          if (data.active_trade !== undefined) setActiveTrade(data.active_trade);
+        } else {
+          setStrategySignal(null);
+        }
+      } catch (err) {
+        console.error("Failed to fetch strategy signal:", err);
+        setStrategySignal(null);
+      } finally {
+        setStrategyLoading(false);
+      }
+    };
+    
+    fetchStrategySignal();
+  }, [underlyingName, expiry, strategyRefreshKey]);
 
   const marketOpen = useMemo(() => isMarketOpen(), []);
 
@@ -163,6 +223,7 @@ function OptionChain({ initialUnderlying }) {
     }
 
     setLoading(true);
+    setStrategyRefreshKey(prev => prev + 1);
     lastFetchTime.current = Date.now();
 
     try {
@@ -530,6 +591,111 @@ function OptionChain({ initialUnderlying }) {
             </button>
           </div>
         </div>
+
+        {/* ── Phase 1 Strategy Panel ── */}
+        {strategySignal && (
+          <div className={`mb-3 p-3 rounded-lg border bg-[var(--bg-secondary)]/50 backdrop-blur-md flex flex-col gap-3 border-[var(--border-primary)] ${isMobileView ? "mx-4" : ""}`}>
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="flex flex-col">
+                  <span className="text-[10px] text-[var(--text-muted)] font-bold uppercase tracking-wider">Phase 1 Algo Signal</span>
+                  <div className="flex items-center gap-2 mt-1">
+                    <span className={`text-xs font-black px-2 py-1 rounded uppercase tracking-wider shadow-lg ${
+                      strategySignal.final_signal === 'bullish' ? 'bg-[#089981]/25 text-[#089981] border border-[#089981]/40' :
+                      strategySignal.final_signal === 'bearish' ? 'bg-[#f23645]/25 text-[#f23645] border border-[#f23645]/40' :
+                      'bg-[var(--bg-secondary)] text-[var(--text-muted)] border border-[var(--border-primary)]'
+                    }`}>
+                      {strategySignal.final_signal === 'bullish' ? '🟢 Buy Call / Bullish' :
+                       strategySignal.final_signal === 'bearish' ? '🔴 Buy Put / Bearish' :
+                       '⚪ No Trade / Neutral'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Algo Auto-Trader Toggle Button */}
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleToggleAutoTrade}
+                  className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-bold transition-all shadow-md border ${
+                    autoTradeActive
+                      ? 'bg-[#089981] text-white border-[#089981] hover:bg-[#089981]/90 shadow-[#089981]/30'
+                      : 'bg-[var(--bg-main)] text-[var(--text-secondary)] border-[var(--border-primary)] hover:border-[#089981] hover:text-[#089981]'
+                  }`}
+                >
+                  <span className={`w-2 h-2 rounded-full ${autoTradeActive ? 'bg-white animate-ping' : 'bg-gray-400'}`}></span>
+                  ⚡ Algo Auto-Trader (Paper Mode): {autoTradeActive ? 'ON' : 'OFF'}
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-4 text-xs font-medium">
+                <div className="flex flex-col border-r border-[var(--border-primary)] pr-4">
+                  <span className="text-[10px] text-[var(--text-muted)] uppercase tracking-wider mb-0.5">Tech Bias</span>
+                  <span className={`font-bold capitalize ${
+                    strategySignal.underlying.tech_bias === 'bullish' ? 'text-[#089981]' :
+                    strategySignal.underlying.tech_bias === 'bearish' ? 'text-[#f23645]' :
+                    'text-[var(--text-primary)]'
+                  }`}>
+                    {strategySignal.underlying.tech_bias} (Score: {strategySignal.underlying.tech_score > 0 ? '+' : ''}{strategySignal.underlying.tech_score})
+                  </span>
+                </div>
+                
+                <div className="flex flex-col border-r border-[var(--border-primary)] pr-4">
+                  <span className="text-[10px] text-[var(--text-muted)] uppercase tracking-wider mb-0.5">OI Buildup (ATM {strategySignal.options.atm_strike})</span>
+                  <span className="text-[var(--text-primary)] font-bold">
+                    CE: <span className={strategySignal.options.ce_buildup.includes('Buildup') || strategySignal.options.ce_buildup.includes('Covering') ? 'text-[#089981]' : 'text-[#f23645]'}>{strategySignal.options.ce_buildup}</span> | 
+                    PE: <span className={strategySignal.options.pe_buildup.includes('Buildup') || strategySignal.options.pe_buildup.includes('Covering') ? 'text-[#089981]' : 'text-[#f23645]'}>{strategySignal.options.pe_buildup}</span>
+                  </span>
+                </div>
+                
+                <div className="flex flex-col border-r border-[var(--border-primary)] pr-4">
+                  <span className="text-[10px] text-[var(--text-muted)] uppercase tracking-wider mb-0.5">OI Confirmed</span>
+                  <span className={`font-black uppercase text-[10px] px-1.5 py-0.5 rounded border self-start mt-0.5 ${
+                    strategySignal.options.oi_confirmed ? 'bg-[#089981]/15 text-[#089981] border-[#089981]/30' : 'bg-red-500/15 text-red-400 border-red-500/30'
+                  }`}>
+                    {strategySignal.options.oi_confirmed ? 'Yes' : 'No'}
+                  </span>
+                </div>
+                
+                <div className="flex flex-col">
+                  <span className="text-[10px] text-[var(--text-muted)] uppercase tracking-wider mb-0.5">PCR Ratio</span>
+                  <span className={`font-bold ${
+                    strategySignal.options.pcr_sane ? 'text-[#089981]' : 'text-red-400'
+                  }`}>
+                    {strategySignal.options.pcr} ({strategySignal.options.pcr_sane ? 'Sane' : 'Overextended'})
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Active Auto Paper Trade Live Status Card */}
+            {activeTrade && activeTrade.status === 'active' && (
+              <div className="p-2.5 rounded bg-[var(--bg-main)]/80 border border-[#2962ff]/40 flex flex-wrap items-center justify-between text-xs gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-[#2962ff]">🤖 LIVE ACTIVE PAPER TRADE:</span>
+                  <span className="font-black uppercase px-2 py-0.5 rounded bg-[#2962ff]/20 text-white">
+                    {activeTrade.signal_type} {activeTrade.symbol}
+                  </span>
+                  <span className="text-[var(--text-muted)] font-mono">Entry: ₹{activeTrade.entry_price}</span>
+                  <span className="text-[var(--text-muted)] font-mono">Trailed SL: ₹{activeTrade.current_sl}</span>
+                </div>
+
+                <div className="flex items-center gap-4">
+                  <div>
+                    <span className="text-[var(--text-muted)]">Phase: </span>
+                    <span className="font-bold text-[#ffd700]">Phase {activeTrade.current_phase} / 5</span>
+                  </div>
+                  <div>
+                    <span className="text-[var(--text-muted)]">P&L: </span>
+                    <span className={`font-bold font-mono ${activeTrade.pnl >= 0 ? 'text-[#089981]' : 'text-[#f23645]'}`}>
+                      {activeTrade.pnl >= 0 ? '+' : ''}₹{activeTrade.pnl} ({activeTrade.pnl_pct}%)
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* ── Market Closed Banner ── */}
         {!marketOpen && (

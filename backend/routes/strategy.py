@@ -1,0 +1,109 @@
+from flask import Blueprint, request, jsonify, g
+from middleware.auth_middleware import protect
+from signals.signal_engine import run_phase1_engine
+from signals.auto_trader import (
+    set_auto_trade_enabled, is_auto_trade_enabled,
+    get_all_active_trades, evaluate_and_trigger_auto_trade, close_auto_trade
+)
+import traceback
+
+strategy_bp = Blueprint('strategy', __name__)
+
+@strategy_bp.route('/signal', methods=['GET'])
+@protect
+def get_phase1_signal():
+    try:
+        name = request.args.get('name')
+        expirydate = request.args.get('expirydate')
+        interval = request.args.get('interval', 'FIVE_MINUTE')
+
+        if not name or not expirydate:
+            return jsonify({'success': False, 'message': 'name and expirydate are required parameters'}), 400
+
+        result = run_phase1_engine(name, expirydate, interval)
+        if not result.get('success'):
+            return jsonify(result), 400
+
+        # Auto-Trader Evaluation
+        user_id = str(g.user.id)
+        current_price = result.get('spot_price') or result.get('latest_close') or 0.0
+        active_trade = None
+
+        if is_auto_trade_enabled(user_id) and current_price > 0:
+            active_trade = evaluate_and_trigger_auto_trade(
+                user_id=user_id,
+                symbol=name,
+                signal_result=result,
+                current_price=current_price
+            )
+
+        result['auto_trade_active'] = is_auto_trade_enabled(user_id)
+        result['active_trade'] = active_trade or get_all_active_trades(user_id).get(f"{user_id}_{name}")
+
+        return jsonify(result), 200
+    except Exception as e:
+        print("Error in strategy/signal route:", e)
+        traceback.print_exc()
+        return jsonify({'success': False, 'message': 'Internal Server Error', 'error': str(e)}), 500
+
+
+@strategy_bp.route('/auto-trade/toggle', methods=['POST'])
+@protect
+def toggle_auto_trade():
+    try:
+        data = request.get_json() or {}
+        enabled = data.get('enabled', False)
+        user_id = str(g.user.id)
+        
+        status = set_auto_trade_enabled(user_id, enabled)
+        
+        return jsonify({
+            'success': True,
+            'auto_trade_enabled': status,
+            'message': f"Algo Auto-Trader {'ENABLED' if status else 'DISABLED'}"
+        }), 200
+    except Exception as e:
+        return jsonify({'success': False, 'message': 'Failed to toggle auto-trader', 'error': str(e)}), 500
+
+
+@strategy_bp.route('/auto-trade/status', methods=['GET'])
+@protect
+def auto_trade_status():
+    try:
+        user_id = str(g.user.id)
+        enabled = is_auto_trade_enabled(user_id)
+        active_trades = list(get_all_active_trades(user_id).values())
+
+        return jsonify({
+            'success': True,
+            'auto_trade_enabled': enabled,
+            'active_trades': active_trades
+        }), 200
+    except Exception as e:
+        return jsonify({'success': False, 'message': 'Failed to fetch auto-trade status', 'error': str(e)}), 500
+
+
+@strategy_bp.route('/auto-trade/close', methods=['POST'])
+@protect
+def manual_close_trade():
+    try:
+        data = request.get_json() or {}
+        symbol = data.get('symbol', 'NIFTY')
+        user_id = str(g.user.id)
+        key = f"{user_id}_{symbol}"
+        
+        active_trades = get_all_active_trades(user_id)
+        trade = active_trades.get(key)
+        if not trade:
+            return jsonify({'success': False, 'message': f'No active auto-trade found for {symbol}'}), 404
+
+        exit_price = data.get('price') or trade.get('current_price') or trade.get('entry_price')
+        closed_trade = close_auto_trade(key, exit_price, reason="MANUAL_USER_EXIT")
+
+        return jsonify({
+            'success': True,
+            'message': f'Auto-trade for {symbol} closed successfully',
+            'trade': closed_trade
+        }), 200
+    except Exception as e:
+        return jsonify({'success': False, 'message': 'Failed to close trade', 'error': str(e)}), 500

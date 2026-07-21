@@ -134,8 +134,7 @@ const Profile = () => {
             const base64String = reader.result;
             const success = await updateProfileOnServer({ profilePic: base64String });
             setIsUploading(false);
-        };
-        reader.readAsDataURL(file);
+        };        reader.readAsDataURL(file);
     };
 
     const removeProfilePic = async (e) => {

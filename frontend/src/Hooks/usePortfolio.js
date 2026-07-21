@@ -17,7 +17,18 @@ export function usePortfolio(userId) {
         setLoading(true);
         setError(null);
         try {
-            const res = await fetch(`${API_BASE_URL}/api/portfolio/holdings?userId=${userId}`);
+            const userInfo = localStorage.getItem("userInfo");
+            const user = userInfo ? JSON.parse(userInfo) : null;
+            const token = user ? user.token : null;
+
+            const headers = {};
+            if (token) {
+                headers['Authorization'] = `Bearer ${token}`;
+            }
+
+            const res = await fetch(`${API_BASE_URL}/api/portfolio/holdings?userId=${userId}`, {
+                headers
+            });
 
             // Check if response is OK
             if (!res.ok) {

@@ -17,6 +17,7 @@ function Positions() {
             const userInfo = localStorage.getItem("userInfo");
             const user = userInfo ? JSON.parse(userInfo) : null;
             const userId = user ? user._id : null;
+            const token = user ? user.token : null;
 
             if (!userId) {
                 setError("User not logged in");
@@ -24,7 +25,14 @@ function Positions() {
                 return;
             }
 
-            const response = await fetch(`${API_URL}/api/position/?userId=${userId}`);
+            const headers = {};
+            if (token) {
+                headers['Authorization'] = `Bearer ${token}`;
+            }
+
+            const response = await fetch(`${API_URL}/api/position/?userId=${userId}`, {
+                headers
+            });
             const data = await response.json();
 
             if (data.success) {
