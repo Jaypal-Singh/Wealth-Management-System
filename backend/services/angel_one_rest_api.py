@@ -13,14 +13,21 @@ class AngelOneRestAPI:
         self.smart_api = None
         self.is_initialized = False
         self.credentials = None
+        self._last_cred_check = 0
         
         self.candle_queue = queue.Queue()
         self.candle_worker_thread = None
         self.CANDLE_REQUEST_DELAY = 0.350  # 350 ms
         self.MAX_RETRIES = 3
 
-    def _check_and_update_credentials(self):
+    def _check_and_update_credentials(self, force=False):
+        now = time.time()
+        # Avoid querying DB repeatedly if REST API is initialized and last check was recent (< 5 mins)
+        if not force and self.is_initialized and (now - self._last_cred_check < 300):
+            return
+            
         try:
+            self._last_cred_check = now
             from models.angel_one_credential import AngelOneCredential
             credential_doc = AngelOneCredential.objects().first()
             if credential_doc and credential_doc.jwtToken:
@@ -124,7 +131,7 @@ class AngelOneRestAPI:
                         }
                     }
                     
-                    response = requests.post(api_url, headers=headers, json=payload, timeout=10)
+                    response = requests.post(api_url, headers=headers, json=payload, timeout=(3.0, 5.0))
                     
                     if response.status_code != 200:
                         logger.error(f"API HTTP Error {response.status_code} for {exch_seg} (Batch {i + 1}): {response.text}")
@@ -155,6 +162,10 @@ class AngelOneRestAPI:
                                 })
                     else:
                         logger.error(f"API Error for {exch_seg} (Batch {i + 1}): {result}")
+                except requests.exceptions.Timeout:
+                    logger.error(f"Batch {i + 1} Timed out for {exch_seg}")
+                except requests.exceptions.RequestException as req_err:
+                    logger.error(f"Batch {i + 1} HTTP Request Error for {exch_seg}: {req_err}")
                 except Exception as e:
                     logger.error(f"Batch {i + 1} Error for {exch_seg}: {e}")
             
@@ -197,7 +208,7 @@ class AngelOneRestAPI:
                 }
             }
             
-            response = requests.post(api_url, headers=headers, json=payload, timeout=10)
+            response = requests.post(api_url, headers=headers, json=payload, timeout=(3.0, 5.0))
             if response.status_code != 200:
                 logger.error(f"API HTTP Error {response.status_code} for Market Depth: {response.text}")
                 return None

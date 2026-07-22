@@ -9,8 +9,15 @@ def connect_db():
             print("❌ Error: MONGO_URI not found in environment variables")
             sys.exit(1)
         
-        # Connect to MongoDB
-        conn = connect(host=mongo_uri)
+        # Connect to MongoDB with optimized connection pooling & timeouts
+        conn = connect(
+            host=mongo_uri,
+            connectTimeoutMS=5000,
+            serverSelectionTimeoutMS=5000,
+            socketTimeoutMS=10000,
+            maxPoolSize=50,
+            retryWrites=True
+        )
         print(f"MongoDB Connected: {conn.nodes}")
     except Exception as error:
         print(f"Error connecting to Database: {error}")

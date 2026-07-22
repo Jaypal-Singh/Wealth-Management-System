@@ -108,11 +108,23 @@ def execute_order(order, current_price):
 
 def check_and_execute_pending_orders():
     try:
+        # Fast exit if no pending orders exist
+        if Order.objects(orderstatus='pending').count() == 0:
+            return
+
         from services.angel_one_rest_api import rest_api
+        if not rest_api.is_initialized:
+            try:
+                from routes.angel import get_session_credentials
+                creds = get_session_credentials()
+                rest_api.initialize(creds)
+            except Exception:
+                pass
+
         if not rest_api.is_initialized:
             return
 
-        pending_orders = Order.objects(orderstatus='pending')
+        pending_orders = list(Order.objects(orderstatus='pending'))
         if not pending_orders:
             return
 
@@ -314,8 +326,15 @@ def start_scheduler():
     # 2. Fetch Instruments Cron: Daily at 12:00 AM IST
     scheduler.add_job(fetch_instruments, 'cron', hour=0, minute=0)
     
-    # 3. Pending Orders: Every 10 seconds
-    scheduler.add_job(check_and_execute_pending_orders, 'interval', seconds=10)
+    # 3. Pending Orders: Every 10 seconds (coalesce missed runs, max 1 instance)
+    scheduler.add_job(
+        check_and_execute_pending_orders, 
+        'interval', 
+        seconds=10,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=15
+    )
     
     # 4. Auto Square-off Cron: Mon-Fri at 3:15 PM IST
     scheduler.add_job(run_auto_square_off, 'cron', hour=15, minute=15, day_of_week='mon-fri')

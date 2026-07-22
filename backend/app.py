@@ -1,3 +1,6 @@
+import eventlet
+eventlet.monkey_patch()
+
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 from flask_socketio import SocketIO, emit
@@ -18,7 +21,7 @@ frontend_url = os.getenv("FRONTEND_URL", "http://localhost:5173")
 socketio = SocketIO(
     app, 
     cors_allowed_origins="*",
-    async_mode='threading'
+    async_mode='eventlet'
 )
 
 # Connect to DB
@@ -51,8 +54,10 @@ app.register_blueprint(portfolio_bp, url_prefix='/api/portfolio')
 app.register_blueprint(strategy_bp, url_prefix='/api/strategy')
 
 @app.route('/')
+@app.route('/health')
+@app.route('/api/health')
 def home():
-    return 'Backend is running!'
+    return jsonify({'status': 'ok', 'message': 'Backend is running!'}), 200
 
 # Socket.IO event handlers
 @socketio.on('connect')

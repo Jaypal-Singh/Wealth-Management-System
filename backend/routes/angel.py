@@ -11,6 +11,11 @@ from services.angel_one_rest_api import rest_api
 
 angel_bp = Blueprint('angel', __name__)
 
+_session_cache = {
+    'data': None,
+    'expiry': 0
+}
+
 def perform_angel_login():
     credential_doc = AngelOneCredential.objects().first()
     
@@ -70,6 +75,19 @@ def perform_angel_login():
         
         print("Login successful! Tokens saved to DB")
         
+        res = {
+            'status': True,
+            'feedToken': session_data.get('feedToken'),
+            'jwtToken': session_data.get('jwtToken'),
+            'refreshToken': session_data.get('refreshToken'),
+            'clientCode': client_code,
+            'apiKey': credential_doc.angel_api_key
+        }
+        
+        # Cache credentials in memory for 5 minutes
+        _session_cache['data'] = res
+        _session_cache['expiry'] = datetime.datetime.utcnow().timestamp() + 300
+        
         # Initialize rest_api singleton immediately
         try:
             rest_api.initialize({
@@ -81,18 +99,15 @@ def perform_angel_login():
         except Exception as api_err:
             print("Failed to initialize rest_api inside perform_angel_login:", api_err)
             
-        return {
-            'status': True,
-            'feedToken': session_data.get('feedToken'),
-            'jwtToken': session_data.get('jwtToken'),
-            'refreshToken': session_data.get('refreshToken'),
-            'clientCode': client_code,
-            'apiKey': credential_doc.angel_api_key
-        }
+        return res
     else:
         raise Exception(data.get('message') if data else 'Login failed')
 
-def get_session_credentials():
+def get_session_credentials(force_refresh=False):
+    now_ts = datetime.datetime.utcnow().timestamp()
+    if not force_refresh and _session_cache['data'] and _session_cache['expiry'] > now_ts:
+        return _session_cache['data']
+
     try:
         credential_doc = AngelOneCredential.objects().first()
         
@@ -105,7 +120,7 @@ def get_session_credentials():
         if expiry < now:
             return perform_angel_login()
             
-        return {
+        res = {
             'status': True,
             'feedToken': credential_doc.feedToken,
             'jwtToken': credential_doc.jwtToken,
@@ -113,6 +128,9 @@ def get_session_credentials():
             'clientCode': credential_doc.angel_client_id,
             'apiKey': credential_doc.angel_api_key
         }
+        _session_cache['data'] = res
+        _session_cache['expiry'] = now_ts + 300
+        return res
     except Exception as error:
         print(f"Get Session Credentials Error: {error}")
         raise error
@@ -202,9 +220,9 @@ def get_stock_quotes():
                 'message': 'Invalid tokens array'
             }), 400
 
-        # Get fresh credentials
-        credentials = get_session_credentials()
-        rest_api.initialize(credentials)
+        if not rest_api.is_initialized:
+            credentials = get_session_credentials()
+            rest_api.initialize(credentials)
 
         quotes = rest_api.get_quotes(tokens)
 
@@ -234,8 +252,9 @@ def get_market_depth_route():
                 'message': 'Token is required'
             }), 400
 
-        credentials = get_session_credentials()
-        rest_api.initialize(credentials)
+        if not rest_api.is_initialized:
+            credentials = get_session_credentials()
+            rest_api.initialize(credentials)
 
         depth_data = rest_api.get_market_depth(token, exch_seg)
 
