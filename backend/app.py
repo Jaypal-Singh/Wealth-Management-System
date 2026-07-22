@@ -1,6 +1,3 @@
-import eventlet
-eventlet.monkey_patch()
-
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 from flask_socketio import SocketIO, emit
@@ -21,7 +18,7 @@ frontend_url = os.getenv("FRONTEND_URL", "http://localhost:5173")
 socketio = SocketIO(
     app, 
     cors_allowed_origins="*",
-    async_mode='eventlet'
+    async_mode='threading'
 )
 
 # Connect to DB
