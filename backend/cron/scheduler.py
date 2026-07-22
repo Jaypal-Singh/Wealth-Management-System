@@ -342,5 +342,7 @@ def start_scheduler():
     scheduler.start()
     cron_logger.success("Background scheduler started successfully.")
     
-    # Run initial login check on startup to initialize tokens
-    run_angel_login()
+    # Run initial login check on startup asynchronously so it does not block Flask/Gunicorn startup
+    import threading
+    threading.Thread(target=run_angel_login, daemon=True).start()
+
