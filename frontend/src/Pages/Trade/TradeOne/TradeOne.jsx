@@ -58,14 +58,16 @@ function TradeOne() {
   const location = useLocation(); // Get location
   const stock = location.state?.stock; // Extract stock
   const initialTab = location.state?.initialTab || "chart";
-  const underlyingName = location.state?.underlyingName || null;
+  const underlyingName = location.state?.underlyingName || stock?.symbol || stock?.name || null;
   const [activeTab, setActiveTab] = useState(initialTab);
 
   useEffect(() => {
     if (location.state?.initialTab) {
       setActiveTab(location.state.initialTab);
     }
-  }, [location.state?.initialTab]);
+  }, [location.state?.initialTab, location.state?.timestamp]);
+
+  const activeKey = stock?.token || underlyingName || location.state?.timestamp || 'default';
 
   return (
     <div className="flex flex-col h-full bg-[var(--bg-main)] border-l border-[var(--border-primary)]">
@@ -90,7 +92,7 @@ function TradeOne() {
           >
             Overview
           </button>
-          {/* Naya Option Chain Button */}
+          {/* Option Chain Button */}
           <button
             onClick={() => setActiveTab("optionchain")}
             className={`h-full text-sm font-bold border-b-2 transition-colors ${activeTab === "optionchain"
@@ -105,17 +107,17 @@ function TradeOne() {
 
       {/* Content Rendering */}
       <div className="flex-1 overflow-hidden">
-        {activeTab === "chart" && <ChartSection />}
+        {activeTab === "chart" && <ChartSection key={`chart_${activeKey}`} />}
 
         {activeTab === "overview" && (
           <div className="h-full overflow-y-auto customscrollbar">
-            <OverviewSection stock={stock} /> {/* Pass stock prop */}
+            <OverviewSection key={`overview_${activeKey}`} stock={stock} />
           </div>
         )}
 
         {activeTab === "optionchain" && (
           <div className="h-full overflow-y-auto customscrollbar">
-            <OptionChainSection initialUnderlying={underlyingName} />
+            <OptionChainSection key={`optionchain_${activeKey}`} initialUnderlying={underlyingName} />
           </div>
         )}
       </div>

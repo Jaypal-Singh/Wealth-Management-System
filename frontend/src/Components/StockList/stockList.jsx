@@ -27,8 +27,10 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 function StockList() {
     const navigate = useNavigate();
     const location = useLocation();
-    // Use the hook to get real-time stock data
-    const { stocks, isConnected, error, addStock } = useAngelOneSocket();
+    const [watchlists, setWatchlists] = useState([]);
+    const [activeStocks, setActiveStocks] = useState([]);
+    // Use the hook to get real-time stock data for activeStocks
+    const { stocks, isConnected, error, addStock } = useAngelOneSocket(activeStocks);
     const [hoveredIndex, setHoveredIndex] = useState(null);
     const [selectedStock, setSelectedStock] = useState(null);
     const [showBuyWindow, setShowBuyWindow] = useState(false);
@@ -39,9 +41,6 @@ function StockList() {
     // New Detail Window State
     const [showDetailsWindow, setShowDetailsWindow] = useState(false);
     const [selectedDetailStock, setSelectedDetailStock] = useState(null);
-
-    const [watchlists, setWatchlists] = useState([]);
-    const [activeStocks, setActiveStocks] = useState([]);
     const searchRef = useRef(null);
     const [isLoading, setIsLoading] = useState(true);
     const [activeWatchlist, setActiveWatchlist] = useState(null);

@@ -700,9 +700,11 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
                     try { seriesRef.current.removePriceLine(slLineRef.current); } catch (e) {}
                     slLineRef.current = null;
                 }
-                if (tpLineRef.current) {
-                    try { seriesRef.current.removePriceLine(tpLineRef.current); } catch (e) {}
-                    tpLineRef.current = null;
+                if (tpLinesRef.current && tpLinesRef.current.length > 0) {
+                    tpLinesRef.current.forEach(line => {
+                        try { seriesRef.current.removePriceLine(line); } catch (e) {}
+                    });
+                    tpLinesRef.current = [];
                 }
                 activeLineSignalTimeRef.current = null;
             }
@@ -740,6 +742,24 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
     // -------------------------------------------------------------------------
     useEffect(() => {
         if (!stock || !stock.token) return;
+
+        // Clear existing data, markers, and price lines on interval/stock change
+        candleDataRef.current = [];
+        markersRef.current = [];
+        if (markersManagerRef.current) {
+            markersManagerRef.current.setMarkers([]);
+        }
+        if (slLineRef.current && seriesRef.current) {
+            try { seriesRef.current.removePriceLine(slLineRef.current); } catch (e) {}
+            slLineRef.current = null;
+        }
+        if (tpLinesRef.current && tpLinesRef.current.length > 0 && seriesRef.current) {
+            tpLinesRef.current.forEach(line => {
+                try { seriesRef.current.removePriceLine(line); } catch (e) {}
+            });
+            tpLinesRef.current = [];
+        }
+        activeLineSignalTimeRef.current = null;
 
         const fetchData = async () => {
             setIsLoading(true);
@@ -813,7 +833,7 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
 
                         const volData = uniqueData.map(d => ({
                             time: d.time,
-                            value: d.volume,
+                            value: Number(d.volume) || 0,
                             color: d.close >= d.open ? 'rgba(8, 153, 129, 0.5)' : 'rgba(242, 54, 69, 0.5)',
                         }));
                         volumeSeriesRef.current.setData(volData);
@@ -826,10 +846,10 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
                         const atrData = calculateATR(uniqueData, 14);
                         atrRef.current = atrData;
 
-                        if (ema9SeriesRef.current) ema9SeriesRef.current.setData(ema9Data.filter(d => d.value !== null));
-                        if (ema21SeriesRef.current) ema21SeriesRef.current.setData(ema21Data.filter(d => d.value !== null));
-                        if (vwapSeriesRef.current) vwapSeriesRef.current.setData(vwapData);
-                        if (rsiSeriesRef.current) rsiSeriesRef.current.setData(rsiData.filter(d => d.value !== null));
+                        if (ema9SeriesRef.current) ema9SeriesRef.current.setData(ema9Data.filter(d => d && d.value !== null && !isNaN(d.value)));
+                        if (ema21SeriesRef.current) ema21SeriesRef.current.setData(ema21Data.filter(d => d && d.value !== null && !isNaN(d.value)));
+                        if (vwapSeriesRef.current) vwapSeriesRef.current.setData(vwapData.filter(d => d && d.value !== null && !isNaN(d.value)));
+                        if (rsiSeriesRef.current) rsiSeriesRef.current.setData(rsiData.filter(d => d && d.value !== null && !isNaN(d.value)));
 
                         // Generate buy/sell markers
                         const markers = generateMarkers(uniqueData, ema9Data, ema21Data, vwapData, rsiData);
@@ -875,7 +895,9 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
                 if (parsedTick && parsedTick.token === stock.token) {
                     if (noDataMsg) setNoDataMsg(null);
 
-                    const price = parsedTick.ltp;
+                    const price = Number(parsedTick.ltp);
+                    if (isNaN(price) || price <= 0) return;
+
                     const timestamp = parsedTick.timestamp || Date.now();
                     const barTime = getBarTime(timestamp, interval);
 
@@ -885,10 +907,14 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
                     let updatedBar;
 
                     if (lastBar && lastBar.time === barTime) {
+                        const open = Number(lastBar.open) || price;
+                        const high = Number(lastBar.high) || price;
+                        const low = Number(lastBar.low) || price;
                         updatedBar = {
                             ...lastBar,
-                            high: Math.max(lastBar.high, price),
-                            low: Math.min(lastBar.low, price),
+                            open,
+                            high: Math.max(high, price),
+                            low: Math.min(low, price),
                             close: price
                         };
                         currentData[currentData.length - 1] = updatedBar;
@@ -898,7 +924,8 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
                             open: price,
                             high: price,
                             low: price,
-                            close: price
+                            close: price,
+                            volume: 0
                         };
                         currentData.push(updatedBar);
                     }
@@ -910,14 +937,24 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
                     const seenTimes = new Set();
                     for (let j = 0; j < currentData.length; j++) {
                         const item = currentData[j];
-                        if (!seenTimes.has(item.time)) {
-                            seenTimes.add(item.time);
-                            uniqueCurrentData.push(item);
-                        } else {
-                            const existing = uniqueCurrentData[uniqueCurrentData.length - 1];
-                            existing.high = Math.max(existing.high, item.high);
-                            existing.low = Math.min(existing.low, item.low);
-                            existing.close = item.close;
+                        if (item && item.time && !isNaN(item.open) && !isNaN(item.high) && !isNaN(item.low) && !isNaN(item.close)) {
+                            if (!seenTimes.has(item.time)) {
+                                seenTimes.add(item.time);
+                                uniqueCurrentData.push({
+                                    time: item.time,
+                                    open: Number(item.open),
+                                    high: Number(item.high),
+                                    low: Number(item.low),
+                                    close: Number(item.close),
+                                    volume: Number(item.volume) || 0
+                                });
+                            } else {
+                                const existing = uniqueCurrentData[uniqueCurrentData.length - 1];
+                                existing.high = Math.max(existing.high, Number(item.high) || existing.high);
+                                existing.low = Math.min(existing.low, Number(item.low) || existing.low);
+                                existing.close = Number(item.close) || existing.close;
+                                existing.volume = (Number(existing.volume) || 0) + (Number(item.volume) || 0);
+                            }
                         }
                     }
                     candleDataRef.current = uniqueCurrentData;
@@ -930,7 +967,7 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
                     if (volumeSeriesRef.current) {
                         const volData = uniqueCurrentData.map(d => ({
                             time: d.time,
-                            value: d.volume,
+                            value: Number(d.volume) || 0,
                             color: d.close >= d.open ? 'rgba(8, 153, 129, 0.5)' : 'rgba(242, 54, 69, 0.5)',
                         }));
                         volumeSeriesRef.current.setData(volData);
@@ -944,10 +981,10 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
                     const atrData = calculateATR(uniqueCurrentData, 14);
                     atrRef.current = atrData;
 
-                    if (ema9SeriesRef.current) ema9SeriesRef.current.setData(ema9Data.filter(d => d.value !== null));
-                    if (ema21SeriesRef.current) ema21SeriesRef.current.setData(ema21Data.filter(d => d.value !== null));
-                    if (vwapSeriesRef.current) vwapSeriesRef.current.setData(vwapData);
-                    if (rsiSeriesRef.current) rsiSeriesRef.current.setData(rsiData.filter(d => d.value !== null));
+                    if (ema9SeriesRef.current) ema9SeriesRef.current.setData(ema9Data.filter(d => d && d.value !== null && !isNaN(d.value)));
+                    if (ema21SeriesRef.current) ema21SeriesRef.current.setData(ema21Data.filter(d => d && d.value !== null && !isNaN(d.value)));
+                    if (vwapSeriesRef.current) vwapSeriesRef.current.setData(vwapData.filter(d => d && d.value !== null && !isNaN(d.value)));
+                    if (rsiSeriesRef.current) rsiSeriesRef.current.setData(rsiData.filter(d => d && d.value !== null && !isNaN(d.value)));
 
                     const markers = generateMarkers(uniqueCurrentData, ema9Data, ema21Data, vwapData, rsiData);
                     markersRef.current = markers;

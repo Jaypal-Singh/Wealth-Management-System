@@ -7,9 +7,14 @@ import logo from "../../assets/logo/investHubLogo.png";
 
 function NavBar() {
     const location = useLocation();
-    const [userInfo, setUserInfo] = useState(() =>
-        JSON.parse(localStorage.getItem("userInfo") || "{}")
-    );
+    const [userInfo, setUserInfo] = useState(() => {
+        try {
+            return JSON.parse(localStorage.getItem("userInfo") || "{}");
+        } catch (e) {
+            console.error("Failed to parse userInfo:", e);
+            return {};
+        }
+    });
 
     useEffect(() => {
         const handleUpdate = () => {

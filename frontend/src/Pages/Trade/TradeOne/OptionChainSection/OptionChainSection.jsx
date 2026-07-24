@@ -67,6 +67,7 @@ function OptionChain({ initialUnderlying }) {
 
   const [expiry, setExpiry] = useState("");
   const [rows, setRows] = useState([]);
+  const [viewMode, setViewMode] = useState('ltp_oi'); // 'ltp_oi' | 'greeks' | 'combined'
 
   // Connect live websocket data
   const [optionTokens, setOptionTokens] = useState([]);
@@ -227,12 +228,20 @@ function OptionChain({ initialUnderlying }) {
     lastFetchTime.current = Date.now();
 
     try {
-      // Fetch data using our Custom Data Builder, removing Greek dependencies
-      const endpoint = `${API_BASE_URL}/api/option-chain/custom/chain`;
+      const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
+      const token = userInfo?.token;
+      const headers = { "Content-Type": "application/json" };
+      if (token) {
+        headers["Authorization"] = `Bearer ${token}`;
+      }
+
+      const endpoint = isIndexSupported
+        ? `${API_BASE_URL}/api/option-chain/greeks`
+        : `${API_BASE_URL}/api/option-chain/custom/chain`;
 
       const res = await fetch(endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({ name: underlyingName, expirydate: expiry }),
       });
       const json = await res.json();
@@ -558,6 +567,34 @@ function OptionChain({ initialUnderlying }) {
           )}
 
           <div className="flex items-center gap-3 ml-auto text-[11px]">
+            {/* View Mode Selector */}
+            <div className="flex items-center bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded p-0.5 font-bold text-[11px]">
+              <button
+                onClick={() => setViewMode('ltp_oi')}
+                className={`px-2.5 py-1 rounded transition-all ${
+                  viewMode === 'ltp_oi' ? 'bg-[#2962ff] text-white shadow' : 'text-[var(--text-muted)] hover:text-white'
+                }`}
+              >
+                LTP & OI
+              </button>
+              <button
+                onClick={() => setViewMode('greeks')}
+                className={`px-2.5 py-1 rounded transition-all ${
+                  viewMode === 'greeks' ? 'bg-[#2962ff] text-white shadow' : 'text-[var(--text-muted)] hover:text-white'
+                }`}
+              >
+                Greeks
+              </button>
+              <button
+                onClick={() => setViewMode('combined')}
+                className={`px-2.5 py-1 rounded transition-all ${
+                  viewMode === 'combined' ? 'bg-[#2962ff] text-white shadow' : 'text-[var(--text-muted)] hover:text-white'
+                }`}
+              >
+                Combined
+              </button>
+            </div>
+
             {/* Expiry Selector */}
             <div className="flex items-center gap-1 font-bold">
               <span className="text-[var(--text-muted)]">Expiry:</span>
@@ -598,7 +635,7 @@ function OptionChain({ initialUnderlying }) {
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <div className="flex flex-col">
-                  <span className="text-[10px] text-[var(--text-muted)] font-bold uppercase tracking-wider">Phase 1 Algo Signal</span>
+                  <span className="text-[10px] text-[var(--text-muted)] font-bold uppercase tracking-wider">Phase 1 Algo Signals (Dual Timeframe)</span>
                   <div className="flex items-center gap-2 mt-1">
                     <span className={`text-xs font-black px-2 py-1 rounded uppercase tracking-wider shadow-lg ${
                       strategySignal.final_signal === 'bullish' ? 'bg-[#089981]/25 text-[#089981] border border-[#089981]/40' :
@@ -609,6 +646,27 @@ function OptionChain({ initialUnderlying }) {
                        strategySignal.final_signal === 'bearish' ? '🔴 Buy Put / Bearish' :
                        '⚪ No Trade / Neutral'}
                     </span>
+
+                    {/* 1m and 5m Dual Badges */}
+                    {strategySignal.signal_1m && (
+                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                        strategySignal.signal_1m === 'bullish' ? 'bg-[#089981]/20 text-[#089981] border-[#089981]/40' :
+                        strategySignal.signal_1m === 'bearish' ? 'bg-[#f23645]/20 text-[#f23645] border-[#f23645]/40' :
+                        'bg-[var(--bg-main)] text-[var(--text-muted)] border-[var(--border-primary)]'
+                      }`}>
+                        1m: {strategySignal.signal_1m.toUpperCase()}
+                      </span>
+                    )}
+
+                    {strategySignal.signal_5m && (
+                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                        strategySignal.signal_5m === 'bullish' ? 'bg-[#089981]/20 text-[#089981] border-[#089981]/40' :
+                        strategySignal.signal_5m === 'bearish' ? 'bg-[#f23645]/20 text-[#f23645] border-[#f23645]/40' :
+                        'bg-[var(--bg-main)] text-[var(--text-muted)] border-[var(--border-primary)]'
+                      }`}>
+                        5m: {strategySignal.signal_5m.toUpperCase()}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -769,30 +827,76 @@ function OptionChain({ initialUnderlying }) {
           </div>
         )}
 
-        {/* ── Greeks Table ── */}
+        {/* ── Option Chain Table ── */}
         {!loading && rows.length > 0 && (
           <div className="overflow-x-auto overflow-y-auto customscrollbar flex-1">
             <table className="w-full text-[13px] text-center border-collapse min-w-[800px]">
               <thead className="sticky top-0 z-10 bg-[var(--bg-main)]">
                 {/* Group header */}
                 <tr className="border-b border-[var(--border-primary)] text-[var(--text-secondary)]">
-                  <th colSpan="4" className="py-2 px-3 text-center tracking-widest font-bold">CALL</th>
+                  <th colSpan={viewMode === 'combined' ? 6 : viewMode === 'greeks' ? 5 : 4} className="py-2 px-3 text-center tracking-widest font-bold">CALL</th>
                   <th className="py-2 px-3 bg-[var(--bg-secondary)] text-center border-x border-[var(--border-primary)] text-[10px] w-28 whitespace-nowrap text-[var(--text-muted)]">
-                    LTP & OI
+                    {viewMode === 'greeks' ? 'GREEKS' : viewMode === 'combined' ? 'ALL DATA' : 'LTP & OI'}
                   </th>
-                  <th colSpan="4" className="py-2 px-3 text-center tracking-widest font-bold">PUT</th>
+                  <th colSpan={viewMode === 'combined' ? 6 : viewMode === 'greeks' ? 5 : 4} className="py-2 px-3 text-center tracking-widest font-bold">PUT</th>
                 </tr>
                 {/* Column headers */}
                 <tr className="text-[var(--text-muted)] border-b border-[var(--border-primary)] text-[10px] font-medium">
-                  <ColHeader label="Volume" cls="text-left" />
-                  <ColHeader label="OI Chng.(Chng%)" cls="text-right" />
-                  <ColHeader label="OI" cls="text-right" />
-                  <ColHeader label="LTP (LTP Chng%)" cls="text-right" />
+                  {viewMode === 'ltp_oi' && (
+                    <>
+                      <ColHeader label="Volume" cls="text-left" />
+                      <ColHeader label="OI Chng.(Chng%)" cls="text-right" />
+                      <ColHeader label="OI" cls="text-right" />
+                      <ColHeader label="LTP (LTP Chng%)" cls="text-right" />
+                    </>
+                  )}
+                  {viewMode === 'greeks' && (
+                    <>
+                      <ColHeader label="IV (%)" cls="text-left" />
+                      <ColHeader label="Vega" cls="text-right" />
+                      <ColHeader label="Theta" cls="text-right" />
+                      <ColHeader label="Gamma" cls="text-right" />
+                      <ColHeader label="Delta" cls="text-right" />
+                    </>
+                  )}
+                  {viewMode === 'combined' && (
+                    <>
+                      <ColHeader label="Vol" cls="text-left" />
+                      <ColHeader label="OI" cls="text-right" />
+                      <ColHeader label="LTP" cls="text-right" />
+                      <ColHeader label="IV" cls="text-right" />
+                      <ColHeader label="Delta" cls="text-right" />
+                      <ColHeader label="Theta" cls="text-right" />
+                    </>
+                  )}
                   <th className="p-2 bg-[var(--bg-secondary)] text-[var(--text-primary)] border-x border-[var(--border-primary)] font-medium">Strike</th>
-                  <ColHeader label="LTP (LTP Chng%)" cls="text-left" />
-                  <ColHeader label="OI" cls="text-left" />
-                  <ColHeader label="OI Chng.(Chng%)" cls="text-left" />
-                  <ColHeader label="Volume" cls="text-right" />
+                  {viewMode === 'ltp_oi' && (
+                    <>
+                      <ColHeader label="LTP (LTP Chng%)" cls="text-left" />
+                      <ColHeader label="OI" cls="text-left" />
+                      <ColHeader label="OI Chng.(Chng%)" cls="text-left" />
+                      <ColHeader label="Volume" cls="text-right" />
+                    </>
+                  )}
+                  {viewMode === 'greeks' && (
+                    <>
+                      <ColHeader label="Delta" cls="text-left" />
+                      <ColHeader label="Gamma" cls="text-left" />
+                      <ColHeader label="Theta" cls="text-left" />
+                      <ColHeader label="Vega" cls="text-left" />
+                      <ColHeader label="IV (%)" cls="text-right" />
+                    </>
+                  )}
+                  {viewMode === 'combined' && (
+                    <>
+                      <ColHeader label="Theta" cls="text-left" />
+                      <ColHeader label="Delta" cls="text-left" />
+                      <ColHeader label="IV" cls="text-left" />
+                      <ColHeader label="LTP" cls="text-left" />
+                      <ColHeader label="OI" cls="text-left" />
+                      <ColHeader label="Vol" cls="text-right" />
+                    </>
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -847,11 +951,13 @@ function OptionChain({ initialUnderlying }) {
                     isAtm = closestStrike.strikePrice === row.strikePrice;
                   }
 
+                  const totalCols = viewMode === 'combined' ? 13 : viewMode === 'greeks' ? 11 : 9;
+
                   return (
                     <React.Fragment key={i}>
                       {isAtm && (
                         <tr ref={atmRowRef}>
-                          <td colSpan="9" className="p-0 h-[3px] bg-[#f23645] relative">
+                          <td colSpan={totalCols} className="p-0 h-[3px] bg-[#f23645] relative">
                             <div className="absolute top-[-8px] left-1/2 -translate-x-1/2 bg-[var(--bg-secondary)] border border-[#f23645] text-[#f23645] font-bold text-[9px] px-2 py-0.5 rounded-sm z-10 w-auto text-center min-w-[50px]">
                               {Number(currentSpotPrice).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </div>
@@ -864,26 +970,52 @@ function OptionChain({ initialUnderlying }) {
                         onMouseLeave={() => setHoveredSide(null)}
                       >
                         {/* ──────────────── CALL Side ──────────────── */}
-                        <td colSpan={4} className="p-0 relative" onMouseEnter={() => !isMobileView && setHoveredSide({ index: i, side: 'CE' })} onClick={() => {
+                        <td colSpan={viewMode === 'combined' ? 6 : viewMode === 'greeks' ? 5 : 4} className="p-0 relative" onMouseEnter={() => !isMobileView && setHoveredSide({ index: i, side: 'CE' })} onClick={() => {
                           if (isMobileView && ce.token) {
                             navigate('/trade/stock-details', { state: { stock: { token: ce.token, name: ce.symbol, symbol: ce.symbol, exch_seg: ce.exch_seg, lotsize: ce.lotsize, price: ceLiveData?.ltp || 0, ltp: ceLiveData?.ltp || 0, change: ceLiveData?.change || 0, percent: ceLiveData?.changePercent || 0, isUp: ceLiveData?.changePercent >= 0 }, fromOptionChain: true } });
                           }
                         }}>
                           <div className="flex w-full h-full items-center">
-                            <div className="flex-1 p-3 text-left text-[var(--text-secondary)] pl-4">{formatVol(ceVolume)}</div>
-                            <div className={`flex-1 p-3 text-right ${ceOiChange > 0 ? 'text-[#089981]' : ceOiChange < 0 ? 'text-[#f23645]' : 'text-[var(--text-secondary)]'}`}>
-                              {ceOiChange != null ? <>{fmtOiChng(ceOiChange)}<span className="text-[10px] ml-1 opacity-70">({ceOi && ceOi > 0 ? ((ceOiChange / ceOi) * 100).toFixed(1) + '%' : '—'})</span></> : "—"}
-                            </div>
-                            {/* Live OI data or fallback */}
-                            <div className="flex-1 p-3 text-right text-[var(--text-secondary)]">{ceOi ? Number(ceOi).toLocaleString('en-IN') : "—"}</div>
-                            <div className={`flex-1 p-3 text-right font-medium pr-4 ${ceChangePercent > 0 ? 'text-[#089981]' : ceChangePercent < 0 ? 'text-[#f23645]' : 'text-[var(--text-secondary)]'}`}>
-                              {ceLtp !== "—" ? `₹${ceLtp}` : "—"}
-                              {ceChangePercent !== 0 && (
-                                <span className="text-[10px] ml-1 opacity-80">
-                                  ({ceChangePercent > 0 ? '+' : ''}{ceChangePercent.toFixed(2)}%)
-                                </span>
-                              )}
-                            </div>
+                            {viewMode === 'ltp_oi' && (
+                              <>
+                                <div className="flex-1 p-3 text-left text-[var(--text-secondary)] pl-4">{formatVol(ceVolume)}</div>
+                                <div className={`flex-1 p-3 text-right ${ceOiChange > 0 ? 'text-[#089981]' : ceOiChange < 0 ? 'text-[#f23645]' : 'text-[var(--text-secondary)]'}`}>
+                                  {ceOiChange != null ? <>{fmtOiChng(ceOiChange)}<span className="text-[10px] ml-1 opacity-70">({ceOi && ceOi > 0 ? ((ceOiChange / ceOi) * 100).toFixed(1) + '%' : '—'})</span></> : "—"}
+                                </div>
+                                <div className="flex-1 p-3 text-right text-[var(--text-secondary)]">{ceOi ? Number(ceOi).toLocaleString('en-IN') : "—"}</div>
+                                <div className={`flex-1 p-3 text-right font-medium pr-4 ${ceChangePercent > 0 ? 'text-[#089981]' : ceChangePercent < 0 ? 'text-[#f23645]' : 'text-[var(--text-secondary)]'}`}>
+                                  {ceLtp !== "—" ? `₹${ceLtp}` : "—"}
+                                  {ceChangePercent !== 0 && (
+                                    <span className="text-[10px] ml-1 opacity-80">
+                                      ({ceChangePercent > 0 ? '+' : ''}{ceChangePercent.toFixed(2)}%)
+                                    </span>
+                                  )}
+                                </div>
+                              </>
+                            )}
+
+                            {viewMode === 'greeks' && (
+                              <>
+                                <div className="flex-1 p-3 text-left text-[var(--text-secondary)] pl-4">{fmt2(ce.impliedVolatility)}%</div>
+                                <div className="flex-1 p-3 text-right text-[var(--text-secondary)]">{fmt4(ce.vega)}</div>
+                                <div className="flex-1 p-3 text-right text-[var(--text-secondary)]">{fmt4(ce.theta)}</div>
+                                <div className="flex-1 p-3 text-right text-[var(--text-secondary)]">{fmt4(ce.gamma)}</div>
+                                <div className="flex-1 p-3 text-right font-bold text-[#089981] pr-4">{fmt4(ce.delta)}</div>
+                              </>
+                            )}
+
+                            {viewMode === 'combined' && (
+                              <>
+                                <div className="flex-1 p-2 text-left text-[var(--text-secondary)] pl-4">{formatVol(ceVolume)}</div>
+                                <div className="flex-1 p-2 text-right text-[var(--text-secondary)]">{ceOi ? fmtOiChng(ceOi) : "—"}</div>
+                                <div className={`flex-1 p-2 text-right font-medium ${ceChangePercent > 0 ? 'text-[#089981]' : ceChangePercent < 0 ? 'text-[#f23645]' : 'text-[var(--text-secondary)]'}`}>
+                                  {ceLtp !== "—" ? `₹${ceLtp}` : "—"}
+                                </div>
+                                <div className="flex-1 p-2 text-right text-[var(--text-secondary)]">{fmt2(ce.impliedVolatility)}%</div>
+                                <div className="flex-1 p-2 text-right font-bold text-[#089981]">{fmt4(ce.delta)}</div>
+                                <div className="flex-1 p-2 text-right text-[var(--text-secondary)] pr-4">{fmt4(ce.theta)}</div>
+                              </>
+                            )}
                           </div>
                           {hoveredSide?.index === i && hoveredSide?.side === 'CE' && <ActionTooltip optRaw={ce} optLive={ceLiveData} />}
                         </td>
@@ -894,25 +1026,52 @@ function OptionChain({ initialUnderlying }) {
                         </td>
 
                         {/* ──────────────── PUT Side ──────────────── */}
-                        <td colSpan={4} className="p-0 relative" onMouseEnter={() => !isMobileView && setHoveredSide({ index: i, side: 'PE' })} onClick={() => {
+                        <td colSpan={viewMode === 'combined' ? 6 : viewMode === 'greeks' ? 5 : 4} className="p-0 relative" onMouseEnter={() => !isMobileView && setHoveredSide({ index: i, side: 'PE' })} onClick={() => {
                           if (isMobileView && pe.token) {
                             navigate('/trade/stock-details', { state: { stock: { token: pe.token, name: pe.symbol, symbol: pe.symbol, exch_seg: pe.exch_seg, lotsize: pe.lotsize, price: peLiveData?.ltp || 0, ltp: peLiveData?.ltp || 0, change: peLiveData?.change || 0, percent: peLiveData?.changePercent || 0, isUp: peLiveData?.changePercent >= 0 }, fromOptionChain: true } });
                           }
                         }}>
                           <div className="flex w-full h-full items-center">
-                            <div className={`flex-1 p-3 text-left font-medium pl-4 ${peChangePercent > 0 ? 'text-[#089981]' : peChangePercent < 0 ? 'text-[#f23645]' : 'text-[var(--text-secondary)]'}`}>
-                              {peLtp !== "—" ? `₹${peLtp}` : "—"}
-                              {peChangePercent !== 0 && (
-                                <span className="text-[10px] ml-1 opacity-80">
-                                  ({peChangePercent > 0 ? '+' : ''}{peChangePercent.toFixed(2)}%)
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex-1 p-3 text-left text-[var(--text-secondary)]">{peOi ? Number(peOi).toLocaleString('en-IN') : "—"}</div>
-                            <div className={`flex-1 p-3 text-left ${peOiChange > 0 ? 'text-[#089981]' : peOiChange < 0 ? 'text-[#f23645]' : 'text-[var(--text-secondary)]'}`}>
-                              {peOiChange != null ? <>{fmtOiChng(peOiChange)}<span className="text-[10px] ml-1 opacity-70">({peOi && peOi > 0 ? ((peOiChange / peOi) * 100).toFixed(1) + '%' : '—'})</span></> : "—"}
-                            </div>
-                            <div className="flex-1 p-3 text-right text-[var(--text-secondary)] pr-4">{formatVol(peVolume)}</div>
+                            {viewMode === 'ltp_oi' && (
+                              <>
+                                <div className={`flex-1 p-3 text-left font-medium pl-4 ${peChangePercent > 0 ? 'text-[#089981]' : peChangePercent < 0 ? 'text-[#f23645]' : 'text-[var(--text-secondary)]'}`}>
+                                  {peLtp !== "—" ? `₹${peLtp}` : "—"}
+                                  {peChangePercent !== 0 && (
+                                    <span className="text-[10px] ml-1 opacity-80">
+                                      ({peChangePercent > 0 ? '+' : ''}{peChangePercent.toFixed(2)}%)
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex-1 p-3 text-left text-[var(--text-secondary)]">{peOi ? Number(peOi).toLocaleString('en-IN') : "—"}</div>
+                                <div className={`flex-1 p-3 text-left ${peOiChange > 0 ? 'text-[#089981]' : peOiChange < 0 ? 'text-[#f23645]' : 'text-[var(--text-secondary)]'}`}>
+                                  {peOiChange != null ? <>{fmtOiChng(peOiChange)}<span className="text-[10px] ml-1 opacity-70">({peOi && peOi > 0 ? ((peOiChange / peOi) * 100).toFixed(1) + '%' : '—'})</span></> : "—"}
+                                </div>
+                                <div className="flex-1 p-3 text-right text-[var(--text-secondary)] pr-4">{formatVol(peVolume)}</div>
+                              </>
+                            )}
+
+                            {viewMode === 'greeks' && (
+                              <>
+                                <div className="flex-1 p-3 text-left font-bold text-[#f23645] pl-4">{fmt4(pe.delta)}</div>
+                                <div className="flex-1 p-3 text-left text-[var(--text-secondary)]">{fmt4(pe.gamma)}</div>
+                                <div className="flex-1 p-3 text-left text-[var(--text-secondary)]">{fmt4(pe.theta)}</div>
+                                <div className="flex-1 p-3 text-left text-[var(--text-secondary)]">{fmt4(pe.vega)}</div>
+                                <div className="flex-1 p-3 text-right text-[var(--text-secondary)] pr-4">{fmt2(pe.impliedVolatility)}%</div>
+                              </>
+                            )}
+
+                            {viewMode === 'combined' && (
+                              <>
+                                <div className="flex-1 p-2 text-left text-[var(--text-secondary)] pl-4">{fmt4(pe.theta)}</div>
+                                <div className="flex-1 p-2 text-left font-bold text-[#f23645]">{fmt4(pe.delta)}</div>
+                                <div className="flex-1 p-2 text-left text-[var(--text-secondary)]">{fmt2(pe.impliedVolatility)}%</div>
+                                <div className={`flex-1 p-2 text-left font-medium ${peChangePercent > 0 ? 'text-[#089981]' : peChangePercent < 0 ? 'text-[#f23645]' : 'text-[var(--text-secondary)]'}`}>
+                                  {peLtp !== "—" ? `₹${peLtp}` : "—"}
+                                </div>
+                                <div className="flex-1 p-2 text-left text-[var(--text-secondary)]">{peOi ? fmtOiChng(peOi) : "—"}</div>
+                                <div className="flex-1 p-2 text-right text-[var(--text-secondary)] pr-4">{formatVol(peVolume)}</div>
+                              </>
+                            )}
                           </div>
                           {hoveredSide?.index === i && hoveredSide?.side === 'PE' && <ActionTooltip optRaw={pe} optLive={peLiveData} />}
                         </td>

@@ -13,13 +13,13 @@ const useAngelOneSocket = (dynamicStocks = null) => {
     const hasLoadedRestData = useRef(false);
     const lastSubscribedTokens = useRef(new Set());
 
-    // Sync state if dynamicStocks changes (e.g. portfolio refetched)
+    // Sync state if dynamicStocks changes (e.g. portfolio or watchlist refetched)
     useEffect(() => {
-        if (dynamicStocks) {
+        if (dynamicStocks && Array.isArray(dynamicStocks)) {
             setStocks(prev => {
-                // If we already have price data for these tokens, preserve it
                 return dynamicStocks.map(ds => {
-                    const existing = prev.find(p => p.token === ds.token || p.symboltoken === ds.token);
+                    const dsToken = String(ds.token || ds.symboltoken || '');
+                    const existing = prev.find(p => String(p.token || p.symboltoken || '') === dsToken);
                     if (existing) {
                         return { ...ds, ...existing, ...ds }; // ds takes precedence for metadata, existing for prices
                     }
@@ -34,6 +34,9 @@ const useAngelOneSocket = (dynamicStocks = null) => {
     useEffect(() => {
         if (socketError) setError(socketError);
     }, [socketError]);
+
+    // Token fingerprint for dependency tracking
+    const tokenFingerprint = stocks.map(s => String(s.token || s.symboltoken || '')).filter(Boolean).join(',');
 
     // Fetch initial market status and REST data if needed
     useEffect(() => {
@@ -54,8 +57,8 @@ const useAngelOneSocket = (dynamicStocks = null) => {
                     if (quotes && quotes.length > 0) {
                         setStocks(prevStocks => {
                             return prevStocks.map(stock => {
-                                const token = stock.token || stock.symboltoken;
-                                const quote = quotes.find(q => q.token === token);
+                                const token = String(stock.token || stock.symboltoken || '');
+                                const quote = quotes.find(q => String(q.token) === token);
                                 if (quote) {
                                     const change = (quote.ltp || 0) - (quote.close || 0);
                                     const changePercent = quote.close > 0 ? (change / quote.close) * 100 : 0;
@@ -75,6 +78,7 @@ const useAngelOneSocket = (dynamicStocks = null) => {
                                         changePercent: parseFloat(changePercent.toFixed(2)),
                                         percent: `${change >= 0 ? '+' : ''}${changePercent.toFixed(2)}%`,
                                         isUp: change >= 0,
+                                        lastUpdated: Date.now(),
                                         dataSource: 'REST'
                                     };
                                 }
@@ -92,7 +96,7 @@ const useAngelOneSocket = (dynamicStocks = null) => {
         };
 
         loadInitialData();
-    }, [stocks.length]);
+    }, [tokenFingerprint]);
 
     const tickBuffer = useRef([]);
 
@@ -168,7 +172,7 @@ const useAngelOneSocket = (dynamicStocks = null) => {
             socket.off('subscription_result', handleSubscriptionResult);
             socket.off('tick_data', handleTickData);
         };
-    }, [socket, isConnected, stocks.length]);
+    }, [socket, isConnected, tokenFingerprint]);
 
     const addStock = async (newStock) => {
         if (stocks.find(s => String(s.token || s.symboltoken) === String(newStock.token || newStock.symboltoken))) return;

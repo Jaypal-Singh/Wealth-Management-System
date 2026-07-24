@@ -15,6 +15,8 @@ logger = create_logger('AutoTrader')
 # Global in-memory cache for active auto-trades per user and symbol
 # Format: { f"{user_id}_{symbol}": trade_dict }
 active_auto_trades = {}
+# Symbol index map for O(1) tick lookup: { symbol: set([trade_key_1, trade_key_2]) }
+symbol_trades_map = {}
 # Global toggle status: { user_id: True/False }
 auto_trade_enabled_map = {}
 
@@ -49,12 +51,20 @@ def evaluate_and_trigger_auto_trade(user_id, symbol, signal_result, current_pric
     """
     Check if signal justifies opening a paper trade automatically.
     Called when signal_engine produces a valid 'bullish' or 'bearish' signal.
+    Supports signals evaluated on 1min and 5min timeframes.
     """
     u_str = str(user_id)
     if not is_auto_trade_enabled(u_str):
         return None
 
-    signal_type = signal_result.get('signal')
+    # Handle dual timeframe payload or single signal payload
+    if isinstance(signal_result, dict) and 'final_signal' in signal_result:
+        signal_type = signal_result.get('final_signal')
+        if signal_type == 'no_trade' and signal_result.get('active_result'):
+            signal_type = signal_result['active_result'].get('final_signal')
+    else:
+        signal_type = signal_result.get('signal') or signal_result.get('final_signal')
+
     if signal_type not in ['bullish', 'bearish']:
         return None
 
@@ -86,9 +96,10 @@ def evaluate_and_trigger_auto_trade(user_id, symbol, signal_result, current_pric
         return None
 
     # Calculate ATR, ADX, Market Trend from signal metadata if available
-    atr = signal_result.get('indicators', {}).get('atr') or (trade_price * 0.005) # fallback 0.5%
-    adx = signal_result.get('indicators', {}).get('adx') or 25.0
-    market_trend = signal_result.get('indicators', {}).get('market_trend') or 'strong_uptrend'
+    indicators = signal_result.get('indicators') or signal_result.get('underlying', {}).get('market_state', {})
+    atr = indicators.get('atr') or (trade_price * 0.005) # fallback 0.5%
+    adx = indicators.get('adx') or 25.0
+    market_trend = indicators.get('trend_state') or indicators.get('market_trend') or 'strong_uptrend'
     candles = signal_result.get('raw_candles', [])
 
     # Generate 5-phase trade plan
@@ -148,6 +159,10 @@ def evaluate_and_trigger_auto_trade(user_id, symbol, signal_result, current_pric
     }
 
     active_auto_trades[key] = trade_record
+    if symbol not in symbol_trades_map:
+        symbol_trades_map[symbol] = set()
+    symbol_trades_map[symbol].add(key)
+
     logger.success(f"🚀 AUTO-TRADE OPENED: {signal_type.upper()} {symbol} @ {trade_price} | SL: {trade_record['current_sl']}")
 
     if socketio:
@@ -158,14 +173,19 @@ def evaluate_and_trigger_auto_trade(user_id, symbol, signal_result, current_pric
 
 def process_live_price_tick(symbol, current_price, socketio=None):
     """
-    Process incoming price ticks for all active trades matching the symbol.
+    Process incoming price ticks for all active trades matching the symbol using O(1) index lookup.
     Updates P&L, checks TP targets phase progression, trails Stop Loss, and handles auto square-off.
     """
     price = float(current_price)
     if price <= 0:
         return
 
-    keys_to_process = [k for k, v in active_auto_trades.items() if v['symbol'] == symbol and v['status'] == 'active']
+    active_keys = symbol_trades_map.get(symbol, set())
+    if not active_keys:
+        return
+
+    keys_to_process = [k for k in list(active_keys) if k in active_auto_trades and active_auto_trades[k]['status'] == 'active']
+    
     
     for key in keys_to_process:
         trade = active_auto_trades.get(key)
@@ -243,6 +263,12 @@ def close_auto_trade(key, exit_price, reason="MANUAL_EXIT", socketio=None):
     trade = active_auto_trades.get(key)
     if not trade or trade['status'] != 'active':
         return None
+
+    symbol = trade.get('symbol')
+    if symbol and symbol in symbol_trades_map:
+        symbol_trades_map[symbol].discard(key)
+        if not symbol_trades_map[symbol]:
+            symbol_trades_map.pop(symbol, None)
 
     u_str = trade['user_id']
     user = User.objects(id=u_str).first()

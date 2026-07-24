@@ -123,41 +123,48 @@ class WebSocketManager:
             logger.warn('No valid stocks to subscribe')
             return {'success': False, 'message': 'No valid stocks provided'}
 
-        grouped = {}
+        # 1. Update self.subscriptions first with the new tokens
         for stock in normalized_stocks:
             exch = stock['exch_seg']
-            if exch not in grouped:
-                grouped[exch] = []
-            grouped[exch].append(stock)
+            key = f"{stock['token']}_{exch}"
+            self.subscriptions[key] = {
+                'token': stock['token'],
+                'exch_seg': exch,
+                'mode': mode,
+                'symbol': stock['symbol'],
+                'instrumenttype': stock['instrumenttype']
+            }
 
+        # 2. Group ALL current active subscriptions by exchange and mode
+        grouped = {}
+        for sub in self.subscriptions.values():
+            exch = sub['exch_seg']
+            sub_mode = sub['mode']
+            
+            group_key = (exch, sub_mode)
+            if group_key not in grouped:
+                grouped[group_key] = []
+            if sub['token'] not in grouped[group_key]:
+                grouped[group_key].append(sub['token'])
+
+        # 3. Call self.ws.subscribe for each group
         total_subscribed = 0
         breakdown = {}
 
-        for exch, stock_list in grouped.items():
+        for (exch, sub_mode), tokens in grouped.items():
             exch_type_id = get_exchange_type_id(exch)
             if not exch_type_id:
                 logger.error(f"Unsupported exchange segment: {exch}")
                 continue
 
-            tokens = [s['token'] for s in stock_list]
             correlation_id = f"sub_{exch.lower()}_{int(time.time() * 1000)}"
 
             if self.ws and self.is_connected:
                 token_list = [{'exchangeType': exch_type_id, 'tokens': tokens}]
-                self.ws.subscribe(correlation_id, mode, token_list)
-                
-                for stock in stock_list:
-                    key = f"{stock['token']}_{exch}"
-                    self.subscriptions[key] = {
-                        'token': stock['token'],
-                        'exch_seg': exch,
-                        'mode': mode,
-                        'symbol': stock['symbol'],
-                        'instrumenttype': stock['instrumenttype']
-                    }
-                
+                logger.info(f"Sending WebSocket subscribe for {exch} (mode {sub_mode}): {tokens}")
+                self.ws.subscribe(correlation_id, sub_mode, token_list)
                 total_subscribed += len(tokens)
-                breakdown[exch] = len(tokens)
+                breakdown[exch] = breakdown.get(exch, 0) + len(tokens)
             else:
                 logger.error("Cannot subscribe - WebSocket not connected")
 

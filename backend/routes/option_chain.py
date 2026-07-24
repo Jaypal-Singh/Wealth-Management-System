@@ -306,11 +306,25 @@ def get_custom_expiries(name):
         if not name:
             return jsonify({'success': False, 'message': 'Stock/Index name is required'}), 400
 
-        # Find distinct expiries
-        expiries = Instrument.objects(
+        # Find distinct expiries from DB
+        expiries = list(Instrument.objects(
             name=name, 
             instrumenttype__in=['OPTIDX', 'OPTSTK']
-        ).distinct('expiry')
+        ).distinct('expiry'))
+
+        if not expiries:
+            # Fallback to ScripMaster.json
+            try:
+                scrip_path = os.path.abspath('ScripMaster.json')
+                if os.path.exists(scrip_path):
+                    with open(scrip_path, 'r', encoding='utf-8') as f:
+                        all_scrips = json.load(f)
+                        expiries = list(set([
+                            s.get('expiry') for s in all_scrips
+                            if s.get('name') == name and s.get('instrumenttype') in ['OPTIDX', 'OPTSTK'] and s.get('expiry')
+                        ]))
+            except Exception as file_err:
+                logger.warn(f"Failed to load expiries from ScripMaster.json: {file_err}")
 
         if not expiries:
             return jsonify({'success': False, 'message': f"No expiries found for {name}"}), 404
@@ -348,6 +362,32 @@ def get_custom_expiries(name):
         print(f"Error fetching custom expiries for {name}: {error}")
         return jsonify({'success': False, 'message': 'Failed to fetch Custom Expiries'}), 500
 
+def get_greeks_lookup(name, expirydate):
+    lookup = {}
+    try:
+        cached = get_cached(name, expirydate)
+        data_items = cached.get('data') if (cached and isinstance(cached, dict)) else None
+        if not data_items:
+            db_cached = get_from_db(name, expirydate)
+            if db_cached and db_cached.data:
+                data_items = db_cached.data
+        if data_items:
+            for row in data_items:
+                sp = float(row.get('strikePrice', 0))
+                for opt_type in ['CE', 'PE']:
+                    opt = row.get(opt_type)
+                    if opt and isinstance(opt, dict):
+                        lookup[(sp, opt_type)] = {
+                            'delta': opt.get('delta'),
+                            'gamma': opt.get('gamma'),
+                            'theta': opt.get('theta'),
+                            'vega': opt.get('vega'),
+                            'impliedVolatility': opt.get('impliedVolatility')
+                        }
+    except Exception as e:
+        logger.warn(f"Failed to build greeks lookup: {e}")
+    return lookup
+
 @option_chain_bp.route('/custom/chain', methods=['POST'])
 @protect
 def get_custom_option_chain():
@@ -359,11 +399,27 @@ def get_custom_option_chain():
         if not name or not expirydate:
             return jsonify({'success': False, 'message': 'name and expirydate are required'}), 400
 
-        options_docs = Instrument.objects(
+        options_docs = list(Instrument.objects(
             name=name,
             expiry=expirydate,
             instrumenttype__in=['OPTIDX', 'OPTSTK']
-        )
+        ))
+
+        if not options_docs:
+            # Fallback to ScripMaster.json file
+            try:
+                scrip_path = os.path.abspath('ScripMaster.json')
+                if os.path.exists(scrip_path):
+                    with open(scrip_path, 'r', encoding='utf-8') as f:
+                        all_scrips = json.load(f)
+                        options_docs = [
+                            s for s in all_scrips
+                            if s.get('name') == name 
+                            and s.get('expiry') == expirydate
+                            and s.get('instrumenttype') in ['OPTIDX', 'OPTSTK']
+                        ]
+            except Exception as file_err:
+                logger.warn(f"Failed to load ScripMaster.json fallback: {file_err}")
 
         if not options_docs:
             return jsonify({
@@ -385,33 +441,43 @@ def get_custom_option_chain():
         except Exception as e:
             logger.warn(f"Failed to find underlying token for {name}: {e}")
 
+        greeks_lookup = get_greeks_lookup(name, expirydate)
         strike_map = {}
 
         for item in options_docs:
             try:
-                strike_price = float(item.strike) / 100.0
-            except ValueError:
+                s_strike = item.get('strike') if isinstance(item, dict) else item.strike
+                strike_price = float(s_strike) / 100.0
+            except (ValueError, TypeError, AttributeError):
                 continue
 
             if strike_price not in strike_map:
                 strike_map[strike_price] = {'strikePrice': strike_price, 'CE': None, 'PE': None}
 
+            s_token = item.get('token') if isinstance(item, dict) else item.token
+            s_symbol = item.get('symbol') if isinstance(item, dict) else item.symbol
+            s_lotsize = item.get('lotsize') if isinstance(item, dict) else item.lotsize
+            s_exch_seg = item.get('exch_seg') if isinstance(item, dict) else item.exch_seg
+
+            opt_type = 'CE' if (s_symbol and s_symbol.endswith('CE')) else 'PE'
+            g_info = greeks_lookup.get((strike_price, opt_type), {})
+
             option_data = {
-                'delta': None,
-                'gamma': None,
-                'theta': None,
-                'vega': None,
-                'impliedVolatility': None,
+                'delta': g_info.get('delta'),
+                'gamma': g_info.get('gamma'),
+                'theta': g_info.get('theta'),
+                'vega': g_info.get('vega'),
+                'impliedVolatility': g_info.get('impliedVolatility'),
                 'tradeVolume': None,
-                'token': item.token,
-                'symbol': item.symbol,
-                'lotsize': int(item.lotsize) if item.lotsize else None,
-                'exch_seg': item.exch_seg
+                'token': s_token,
+                'symbol': s_symbol,
+                'lotsize': int(s_lotsize) if s_lotsize else None,
+                'exch_seg': s_exch_seg
             }
 
-            if item.symbol.endswith('CE'):
+            if s_symbol and s_symbol.endswith('CE'):
                 strike_map[strike_price]['CE'] = option_data
-            elif item.symbol.endswith('PE'):
+            elif s_symbol and s_symbol.endswith('PE'):
                 strike_map[strike_price]['PE'] = option_data
 
         option_chain = [

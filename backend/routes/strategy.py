@@ -1,6 +1,6 @@
 from flask import Blueprint, request, jsonify, g
 from middleware.auth_middleware import protect
-from signals.signal_engine import run_phase1_engine
+from signals.signal_engine import run_phase1_engine, run_dual_timeframe_engine
 from signals.auto_trader import (
     set_auto_trade_enabled, is_auto_trade_enabled,
     get_all_active_trades, evaluate_and_trigger_auto_trade, close_auto_trade
@@ -15,18 +15,28 @@ def get_phase1_signal():
     try:
         name = request.args.get('name')
         expirydate = request.args.get('expirydate')
-        interval = request.args.get('interval', 'FIVE_MINUTE')
+        interval = request.args.get('interval')
+        use_dual = request.args.get('dual', 'true').lower() == 'true'
 
         if not name or not expirydate:
             return jsonify({'success': False, 'message': 'name and expirydate are required parameters'}), 400
 
-        result = run_phase1_engine(name, expirydate, interval)
-        if not result.get('success'):
-            return jsonify(result), 400
+        if use_dual and not interval:
+            dual_result = run_dual_timeframe_engine(name, expirydate)
+            result = dual_result.get('active_result') or {}
+            result['signal_1m'] = dual_result.get('signal_1m')
+            result['signal_5m'] = dual_result.get('signal_5m')
+            result['active_timeframe'] = dual_result.get('active_timeframe')
+        else:
+            req_interval = interval or 'FIVE_MINUTE'
+            result = run_phase1_engine(name, expirydate, req_interval)
 
-        # Auto-Trader Evaluation
+        if not result or not result.get('success'):
+            return jsonify(result or {'success': False, 'message': 'Failed to calculate signal'}), 400
+
+        # Auto-Trader Evaluation across 1m & 5m signals
         user_id = str(g.user.id)
-        current_price = result.get('spot_price') or result.get('latest_close') or 0.0
+        current_price = result.get('underlying', {}).get('spot') or result.get('spot_price') or result.get('latest_close') or 0.0
         active_trade = None
 
         if is_auto_trade_enabled(user_id) and current_price > 0:

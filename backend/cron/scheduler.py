@@ -26,6 +26,38 @@ def fetch_instruments():
         cron_logger.info(f"Fetched {len(instruments)} instruments.")
         
         if instruments:
+            # 1. Update local ScripMaster.json backup file
+            try:
+                import os
+                import json
+                scrip_path = os.path.abspath('ScripMaster.json')
+                with open(scrip_path, 'w', encoding='utf-8') as f:
+                    json.dump(instruments, f)
+                cron_logger.success("Updated local ScripMaster.json file.")
+            except Exception as file_err:
+                cron_logger.warn(f"Failed to save ScripMaster.json locally: {file_err}")
+
+            # 2. Extract & update expiries.json for indices
+            try:
+                import os
+                import json
+                indices = ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX']
+                expiries_data = {}
+                for idx_name in indices:
+                    idx_expiries = list(set([
+                        item.get('expiry') for item in instruments
+                        if item.get('name') == idx_name and item.get('instrumenttype') in ['OPTIDX', 'OPTSTK'] and item.get('expiry')
+                    ]))
+                    expiries_data[idx_name] = sorted(idx_expiries)
+                
+                exp_path = os.path.abspath('expiries.json')
+                with open(exp_path, 'w', encoding='utf-8') as f:
+                    json.dump(expiries_data, f, indent=2)
+                cron_logger.success("Updated local expiries.json file.")
+            except Exception as exp_err:
+                cron_logger.warn(f"Failed to update expiries.json: {exp_err}")
+
+            # 3. Update MongoDB Instrument collection
             cron_logger.info("Clearing existing database instruments...")
             Instrument.objects.delete()
             

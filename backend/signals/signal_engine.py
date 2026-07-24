@@ -310,3 +310,37 @@ def run_phase1_engine(name, expirydate, interval='FIVE_MINUTE'):
     }
     
     return result
+
+
+def run_dual_timeframe_engine(name, expirydate):
+    """
+    Evaluates Strategy Signals across BOTH 1-minute and 5-minute timeframes simultaneously.
+    Returns combined signals dict with fast signal trigger selection.
+    """
+    res_1m = run_phase1_engine(name, expirydate, interval='ONE_MINUTE')
+    res_5m = run_phase1_engine(name, expirydate, interval='FIVE_MINUTE')
+
+    sig_1m = res_1m.get('final_signal') if (isinstance(res_1m, dict) and res_1m.get('success')) else 'no_trade'
+    sig_5m = res_5m.get('final_signal') if (isinstance(res_5m, dict) and res_5m.get('success')) else 'no_trade'
+
+    # Select active trigger (1m signal has fastest sensitivity, 5m confirms)
+    active_result = res_1m if (sig_1m != 'no_trade') else res_5m
+    if not active_result or not isinstance(active_result, dict) or not active_result.get('success'):
+        active_result = res_5m if (isinstance(res_5m, dict) and res_5m.get('success')) else res_1m
+
+    if not isinstance(active_result, dict):
+        active_result = {}
+
+    final_active_signal = active_result.get('final_signal', 'no_trade')
+
+    return {
+        'success': True,
+        'signal_1m': sig_1m,
+        'signal_5m': sig_5m,
+        'active_timeframe': 'ONE_MINUTE' if (sig_1m != 'no_trade') else ('FIVE_MINUTE' if sig_5m != 'no_trade' else 'FIVE_MINUTE'),
+        'final_signal': final_active_signal,
+        'active_result': active_result,
+        'result_1m': res_1m,
+        'result_5m': res_5m
+    }
+

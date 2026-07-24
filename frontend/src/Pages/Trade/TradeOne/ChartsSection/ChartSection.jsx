@@ -282,6 +282,7 @@ function ChartSection() {
       <div className="relative flex-1 bg-[var(--bg-main)] overflow-hidden">
         {stock ? (
           <TradingViewChart
+            key={`${stock.token || 'index'}_${interval}`}
             stock={stock}
             interval={interval}
             onCrosshairMove={handleCrosshairMove}

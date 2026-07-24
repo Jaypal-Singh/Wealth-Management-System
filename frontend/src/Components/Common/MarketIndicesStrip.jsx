@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ChevronDown, Diamond } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import useAngelOneSocket from '../../Hooks/useAngelOneSocket';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 
@@ -27,22 +28,80 @@ const formatPrice = (val) => {
 };
 
 const MarketIndicesStrip = ({ variant = 'desktop' }) => {
-    const [indices, setIndices] = useState([]);
+    const [indices, setIndices] = useState(STRIP_TOKENS.map(idx => ({ ...idx, ltp: 0, change: 0, changePercent: 0 })));
     const [allIndices, setAllIndices] = useState(ALL_INDEX_TOKENS.map(idx => ({ ...idx, ltp: 0, change: 0, changePercent: 0 })));
     const [isLoading, setIsLoading] = useState(true);
     const [isDropdownOpen, setIsDropdownOpen] = useState(false);
-    const intervalRef = useRef(null);
     const dropdownRef = useRef(null);
     const navigate = useNavigate();
 
+    // Stream real-time WebSocket ticks for all index tokens
+    const { stocks: liveIndicesData } = useAngelOneSocket(ALL_INDEX_TOKENS);
+
     const handleIndexClick = (idx) => {
         setIsDropdownOpen(false);
+        const indexStock = {
+            token: idx.token,
+            symbol: idx.symbol,
+            name: idx.name || idx.symbol,
+            exch_seg: idx.exch_seg || 'NSE',
+            exchange: idx.exch_seg || 'NSE',
+            price: idx.ltp || 0,
+            ltp: idx.ltp || 0,
+            change: idx.change || 0,
+            percent: idx.changePercent || 0,
+            isUp: (idx.change || 0) >= 0
+        };
+
         if (variant === 'mobile') {
-            navigate('/trade/stock-details', { state: { stock: idx } });
+            navigate('/trade/stock-details', { state: { stock: indexStock } });
         } else {
-            navigate('/trade/watchlist', { state: { stock: idx } });
+            navigate('/trade/watchlist', {
+                state: {
+                    stock: indexStock,
+                    underlyingName: idx.symbol,
+                    timestamp: Date.now()
+                }
+            });
         }
     };
+
+    // Merge live socket ticks into indices state
+    useEffect(() => {
+        if (!liveIndicesData || liveIndicesData.length === 0) return;
+
+        const merged = ALL_INDEX_TOKENS.map(idx => {
+            const live = liveIndicesData.find(d => String(d.token || d.symboltoken || '') === String(idx.token));
+            const existing = allIndices.find(a => String(a.token) === String(idx.token)) || { ltp: 0, change: 0, changePercent: 0 };
+            if (live && (live.ltp > 0 || live.price > 0)) {
+                const ltp = live.ltp || live.price || 0;
+                const change = live.change || 0;
+                const changePercent = live.changePercent || 0;
+                return {
+                    ...idx,
+                    ltp,
+                    change,
+                    changePercent,
+                    open: live.open || existing.open,
+                    high: live.high || existing.high,
+                    low: live.low || existing.low,
+                    close: live.close || existing.close,
+                    isUp: change >= 0
+                };
+            }
+            return {
+                ...idx,
+                ltp: existing.ltp || 0,
+                change: existing.change || 0,
+                changePercent: existing.changePercent || 0,
+                isUp: (existing.change || 0) >= 0
+            };
+        });
+
+        setIndices(merged.slice(0, 3));
+        setAllIndices(merged);
+        setIsLoading(false);
+    }, [liveIndicesData]);
 
     const fetchIndicesData = async () => {
         try {
@@ -56,26 +115,23 @@ const MarketIndicesStrip = ({ variant = 'desktop' }) => {
 
             if (data.success && data.data) {
                 const merged = tokensToFetch.map(idx => {
-                    const live = data.data.find(d => d.token === idx.token);
+                    const live = data.data.find(d => String(d.token) === String(idx.token));
+                    const ltp = live?.ltp || 0;
+                    const change = live?.netChange || live?.change || 0;
+                    const changePercent = live?.percentChange || live?.changePercent || 0;
                     return {
                         ...idx,
-                        ltp: live?.ltp || 0,
-                        change: live?.netChange || live?.change || 0,
-                        changePercent: live?.percentChange || live?.changePercent || 0,
+                        ltp,
+                        change,
+                        changePercent,
+                        isUp: change >= 0
                     };
                 });
-                // First 3 for strip
                 setIndices(merged.slice(0, 3));
-                // All for dropdown
                 setAllIndices(merged);
             }
         } catch (err) {
             console.error('Failed to fetch indices:', err);
-            const fallback = ALL_INDEX_TOKENS.map(idx => ({
-                ...idx, ltp: 0, change: 0, changePercent: 0,
-            }));
-            setIndices(fallback.slice(0, 3));
-            setAllIndices(fallback);
         } finally {
             setIsLoading(false);
         }
@@ -83,8 +139,6 @@ const MarketIndicesStrip = ({ variant = 'desktop' }) => {
 
     useEffect(() => {
         fetchIndicesData();
-        intervalRef.current = setInterval(fetchIndicesData, 30000);
-        return () => clearInterval(intervalRef.current);
     }, []);
 
     // Close dropdown on outside click
