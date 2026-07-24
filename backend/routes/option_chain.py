@@ -7,7 +7,7 @@ import datetime
 from models.option_chain_cache import OptionChainCache
 from models.instrument import Instrument
 from middleware.auth_middleware import protect
-from routes.angel import get_session_credentials
+from routes.angel import get_session_credentials, perform_angel_login
 from utils.logger import create_logger
 
 logger = create_logger('OptionChain')
@@ -16,6 +16,30 @@ option_chain_bp = Blueprint('option_chain', __name__)
 # In-memory cache
 greeks_cache = {}
 CACHE_TTL_MS = 60 * 1000  # 60 seconds
+
+# ── In-memory ScripMaster cache (avoid re-reading 39 MB JSON from disk) ──
+_scrip_master_cache = None
+_scrip_master_load_time = 0
+SCRIP_CACHE_TTL = 3600  # seconds – refresh every hour
+
+def _get_scrip_master():
+    """Return the in-memory list of all instruments from ScripMaster.json.
+    Loads from disk at most once per SCRIP_CACHE_TTL seconds."""
+    global _scrip_master_cache, _scrip_master_load_time
+    now = time.time()
+    if _scrip_master_cache is not None and (now - _scrip_master_load_time) < SCRIP_CACHE_TTL:
+        return _scrip_master_cache
+    try:
+        scrip_path = os.path.abspath('ScripMaster.json')
+        if os.path.exists(scrip_path):
+            with open(scrip_path, 'r', encoding='utf-8') as f:
+                _scrip_master_cache = json.load(f)
+            _scrip_master_load_time = now
+            logger.info(f"Loaded ScripMaster.json into memory cache ({len(_scrip_master_cache)} instruments)")
+            return _scrip_master_cache
+    except Exception as e:
+        logger.warn(f"Failed to load ScripMaster.json: {e}")
+    return []
 
 def get_cache_key(name, expirydate):
     return f"{name}:{expirydate}"
@@ -130,8 +154,11 @@ def get_option_greeks():
         logger.info(f"Option Greeks Request: {name} / {expirydate}")
         api_url = 'https://apiconnect.angelbroking.com/rest/secure/angelbroking/marketData/v1/optionGreek'
 
+        jwt_token = credentials['jwtToken']
+        auth_header = jwt_token if jwt_token.startswith("Bearer ") else f"Bearer {jwt_token}"
+
         headers = {
-            'Authorization': f"Bearer {credentials['jwtToken']}",
+            'Authorization': auth_header,
             'Content-Type': 'application/json',
             'Accept': 'application/json',
             'X-UserType': 'USER',
@@ -155,6 +182,20 @@ def get_option_greeks():
 
             if response.status_code == 200:
                 result = response.json()
+                
+                # Check for "Invalid Token" response from Angel One
+                if result and not result.get('status') and result.get('message') == 'Invalid Token':
+                    logger.info("Invalid token response from Angel One. Performing force re-login and retry...")
+                    credentials = perform_angel_login()
+                    jwt_token = credentials['jwtToken']
+                    auth_header = jwt_token if jwt_token.startswith("Bearer ") else f"Bearer {jwt_token}"
+                    headers['Authorization'] = auth_header
+                    headers['X-PrivateKey'] = credentials['apiKey']
+                    
+                    response, raw_text = fetch_with_retry(api_url, {'headers': headers, 'json': payload})
+                    print(f"🔍 [OptionGreeks Retry] Raw Response length: {len(raw_text)}")
+                    if response.status_code == 200:
+                        result = response.json()
             else:
                 if response.status_code == 403:
                     last_error = 'API rate limit exceeded (403). Please wait and try again.'
@@ -180,21 +221,15 @@ def get_option_greeks():
             ).only('token', 'symbol', 'lotsize', 'exch_seg', 'strike'))
 
             if not scrip_tokens:
-                # Fallback to ScripMaster.json file
-                try:
-                    scrip_path = os.path.abspath('ScripMaster.json')
-                    if os.path.exists(scrip_path):
-                        with open(scrip_path, 'r', encoding='utf-8') as f:
-                            all_scrips = json.load(f)
-                            scrip_tokens = [
-                                s for s in all_scrips
-                                if s.get('name') == name 
-                                and s.get('expiry') == expirydate
-                                and s.get('exch_seg') in ['NFO', 'BFO']
-                                and s.get('instrumenttype') == 'OPTIDX'
-                            ]
-                except Exception as file_err:
-                    logger.warn(f"Failed to load ScripMaster.json: {file_err}")
+                # Fallback to cached ScripMaster.json
+                all_scrips = _get_scrip_master()
+                scrip_tokens = [
+                    s for s in all_scrips
+                    if s.get('name') == name 
+                    and s.get('expiry') == expirydate
+                    and s.get('exch_seg') in ['NFO', 'BFO']
+                    and s.get('instrumenttype') == 'OPTIDX'
+                ]
 
             for item in result['data']:
                 try:
@@ -313,18 +348,12 @@ def get_custom_expiries(name):
         ).distinct('expiry'))
 
         if not expiries:
-            # Fallback to ScripMaster.json
-            try:
-                scrip_path = os.path.abspath('ScripMaster.json')
-                if os.path.exists(scrip_path):
-                    with open(scrip_path, 'r', encoding='utf-8') as f:
-                        all_scrips = json.load(f)
-                        expiries = list(set([
-                            s.get('expiry') for s in all_scrips
-                            if s.get('name') == name and s.get('instrumenttype') in ['OPTIDX', 'OPTSTK'] and s.get('expiry')
-                        ]))
-            except Exception as file_err:
-                logger.warn(f"Failed to load expiries from ScripMaster.json: {file_err}")
+            # Fallback to cached ScripMaster.json
+            all_scrips = _get_scrip_master()
+            expiries = list(set([
+                s.get('expiry') for s in all_scrips
+                if s.get('name') == name and s.get('instrumenttype') in ['OPTIDX', 'OPTSTK'] and s.get('expiry')
+            ]))
 
         if not expiries:
             return jsonify({'success': False, 'message': f"No expiries found for {name}"}), 404
@@ -406,20 +435,14 @@ def get_custom_option_chain():
         ))
 
         if not options_docs:
-            # Fallback to ScripMaster.json file
-            try:
-                scrip_path = os.path.abspath('ScripMaster.json')
-                if os.path.exists(scrip_path):
-                    with open(scrip_path, 'r', encoding='utf-8') as f:
-                        all_scrips = json.load(f)
-                        options_docs = [
-                            s for s in all_scrips
-                            if s.get('name') == name 
-                            and s.get('expiry') == expirydate
-                            and s.get('instrumenttype') in ['OPTIDX', 'OPTSTK']
-                        ]
-            except Exception as file_err:
-                logger.warn(f"Failed to load ScripMaster.json fallback: {file_err}")
+            # Fallback to cached ScripMaster.json
+            all_scrips = _get_scrip_master()
+            options_docs = [
+                s for s in all_scrips
+                if s.get('name') == name 
+                and s.get('expiry') == expirydate
+                and s.get('instrumenttype') in ['OPTIDX', 'OPTSTK']
+            ]
 
         if not options_docs:
             return jsonify({

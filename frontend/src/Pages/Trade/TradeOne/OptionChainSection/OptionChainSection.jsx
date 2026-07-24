@@ -80,6 +80,7 @@ function OptionChain({ initialUnderlying }) {
   const [cachedAt, setCachedAt] = useState(null);
   const [cooldown, setCooldown] = useState(0);
   const lastFetchTime = React.useRef(0);
+  const autoSkipCount = React.useRef(0);
 
   // Buy/Sell Overlays
   const [showBuyWindow, setShowBuyWindow] = useState(false);
@@ -253,11 +254,12 @@ function OptionChain({ initialUnderlying }) {
         setOptionTokens([]);
         setCachedAt(null);
 
-        // Auto-skip to the next expiry if no data is found
-        if (expiries && expiries.length > 0) {
+        // Auto-skip to the next expiry if no data is found (max 1 consecutive skip)
+        if (expiries && expiries.length > 0 && autoSkipCount.current < 1) {
           const currentIndex = expiries.indexOf(expiry);
           if (currentIndex !== -1 && currentIndex < expiries.length - 1) {
             console.log(`No data for ${expiry}, auto-skipping to ${expiries[currentIndex + 1]}`);
+            autoSkipCount.current += 1;
             setExpiry(expiries[currentIndex + 1]);
             // Clear the 5-sec cooldown so it can fetch the next expiry immediately
             setCooldown(0);
@@ -265,6 +267,7 @@ function OptionChain({ initialUnderlying }) {
           }
         }
       } else {
+        autoSkipCount.current = 0; // Reset skip counter on success
         const optionData = json.data ?? [];
         setRows(optionData);
 

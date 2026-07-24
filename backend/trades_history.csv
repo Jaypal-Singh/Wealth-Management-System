@@ -1,0 +1,5 @@
+Trade ID,User ID,Symbol,Signal Type,Timeframe,Entry Price,Exit Price,Quantity,Profit/Loss (INR),Profit/Loss (%),Initial Stop Loss,Final Stop Loss,TP1,TP2,TP3,TP4,TP5,Exit Reason,Created At,Closed At
+6a62fc6c5f312d6561a9d81e,69934adf6395dd8456abfe2b,NIFTY,bullish,Dual (1m/5m),23635.35,18687.15,1,-4948.2,-20.94,,,,,,,,Auto Trade Closed (STOP_LOSS_HIT) at 18687.15 | P&L: ₹-4948.2,2026-07-24T05:47:24.234000,2026-07-24T05:47:25.824000
+6a62fc825f312d6561a9d820,69934adf6395dd8456abfe2b,NIFTY,bullish,Dual (1m/5m),23635.1,23640.3,1,5.2,0.02,,,,,,,,Auto Trade Closed (TARGET_5_REACHED) at 23640.3 | P&L: ₹5.2,2026-07-24T05:47:46.460000,2026-07-24T05:47:49.244000
+6a62fcd75f312d6561a9d822,69934adf6395dd8456abfe2b,NIFTY,bullish,Dual (1m/5m),23644.65,14295.25,1,-9349.4,-39.54,,,,,,,,Auto Trade Closed (STOP_LOSS_HIT) at 14295.25 | P&L: ₹-9349.4,2026-07-24T05:49:11.486000,2026-07-24T05:49:11.950000
+6a62fcd85f312d6561a9d824,69934adf6395dd8456abfe2b,NIFTY,bullish,Dual (1m/5m),23648.75,18709.4,1,-4939.35,-20.89,,,,,,,,Auto Trade Closed (STOP_LOSS_HIT) at 18709.4 | P&L: ₹-4939.35,2026-07-24T05:49:12.235000,2026-07-24T05:49:12.625000

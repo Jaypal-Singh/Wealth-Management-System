@@ -64,6 +64,7 @@ def get_exchange_config(exch_seg):
         'NSE_FO': 'NFO',
         'BSE_CM': 'BSE',
         'BSE_FO': 'BSE_FO',
+        'BFO': 'BSE_FO',
         'MCX_FO': 'MCX',
         'NCX_FO': 'NCX',
         'CDS_FO': 'CDS'

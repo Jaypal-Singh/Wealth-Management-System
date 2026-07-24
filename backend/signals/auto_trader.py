@@ -9,6 +9,7 @@ from models.order import Order
 from models.user import User
 from signals.trade_manager import generate_trade_plan, trail_stop_loss
 from utils.logger import create_logger
+from utils.csv_logger import log_trade_to_csv
 
 logger = create_logger('AutoTrader')
 
@@ -319,6 +320,9 @@ def close_auto_trade(key, exit_price, reason="MANUAL_EXIT", socketio=None):
     exit_order.save()
 
     logger.success(f"🏁 AUTO-TRADE CLOSED: {trade['symbol']} @ {trade['exit_price']} | Reason: {reason} | P&L: ₹{trade['pnl']}")
+
+    # Log the closed trade details to the CSV file
+    log_trade_to_csv(trade)
 
     if socketio:
         socketio.emit('auto_trade_closed', trade)

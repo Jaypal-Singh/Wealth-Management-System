@@ -522,7 +522,7 @@ function StockList() {
                                 onMouseLeave={() => setHoveredIndex(null)}
                                 onClick={() => {
                                     console.log('Stock clicked:', stock.symbol);
-                                    navigate('/trade/watchlist', { state: { stock } });
+                                    navigate('/trade/watchlist', { state: { stock, timestamp: Date.now() } });
                                 }}
                             >
                                 {hoveredIndex === index && (

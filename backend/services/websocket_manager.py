@@ -92,12 +92,50 @@ class WebSocketManager:
             try:
                 from signals.auto_trader import process_live_price_tick
                 if isinstance(data, dict):
-                    symbol = data.get('symbol') or data.get('tradingsymbol') or 'NIFTY'
-                    ltp = (float(data.get('last_traded_price') or data.get('ltp') or 0)) / (100 if 'last_traded_price' in data else 1)
-                    if ltp > 0:
-                        process_live_price_tick(symbol, ltp, socketio=self.socketio)
+                    token = data.get('token')
+                    sub = None
+                    if token:
+                        for exch in ['NSE', 'BSE', 'NFO', 'BFO']:
+                            sub = self.subscriptions.get(f"{token}_{exch}")
+                            if sub:
+                                break
+                    
+                    symbol = sub.get('symbol') if sub else None
+                    if not symbol:
+                        symbol = data.get('symbol') or data.get('tradingsymbol')
+                    
+                    if symbol:
+                        # Popular index mapping to map 'Nifty 50' or 'Nifty Bank' to 'NIFTY' or 'BANKNIFTY'
+                        index_map = {
+                            'Nifty 50': 'NIFTY',
+                            'NIFTY': 'NIFTY',
+                            'BANKNIFTY': 'BANKNIFTY',
+                            'Nifty Bank': 'BANKNIFTY',
+                            'FINNIFTY': 'FINNIFTY',
+                            'Nifty Fin Service': 'FINNIFTY',
+                            'MIDCPNIFTY': 'MIDCPNIFTY',
+                            'SENSEX': 'SENSEX',
+                            'BSE SENSEX': 'SENSEX'
+                        }
+                        
+                        mapped_symbol = index_map.get(symbol)
+                        if not mapped_symbol and symbol in index_map.values():
+                            mapped_symbol = symbol
+                            
+                        # If a subscription exists, check if it's actually a spot index (not option/derivative)
+                        is_spot_index = True
+                        if sub:
+                            instrumenttype = sub.get('instrumenttype')
+                            # Options have instrumenttype OPTIDX or OPTSTK, futures have FUTIDX or FUTSTK
+                            if instrumenttype not in ['', 'AMXIDX', None]:
+                                is_spot_index = False
+                        
+                        if mapped_symbol and is_spot_index:
+                            ltp = (float(data.get('last_traded_price') or data.get('ltp') or 0)) / (100 if 'last_traded_price' in data else 1)
+                            if ltp > 0:
+                                process_live_price_tick(mapped_symbol, ltp, socketio=self.socketio)
             except Exception as tick_err:
-                pass
+                logger.warn(f"Error processing tick for auto trader: {tick_err}")
 
     def _on_error(self, ws, error):
         logger.error('WebSocket Error:', error)

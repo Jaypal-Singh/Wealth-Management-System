@@ -67,7 +67,7 @@ function TradeOne() {
     }
   }, [location.state?.initialTab, location.state?.timestamp]);
 
-  const activeKey = stock?.token || underlyingName || location.state?.timestamp || 'default';
+  const activeKey = `${stock?.token || underlyingName || 'default'}_${location.state?.timestamp || ''}`;
 
   return (
     <div className="flex flex-col h-full bg-[var(--bg-main)] border-l border-[var(--border-primary)]">
