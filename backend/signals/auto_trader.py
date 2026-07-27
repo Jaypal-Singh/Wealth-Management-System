@@ -10,6 +10,7 @@ from models.user import User
 from signals.trade_manager import generate_trade_plan, trail_stop_loss
 from utils.logger import create_logger
 from utils.csv_logger import log_trade_to_csv
+from utils.telegram_notifier import send_telegram_message
 
 logger = create_logger('AutoTrader')
 
@@ -165,6 +166,29 @@ def evaluate_and_trigger_auto_trade(user_id, symbol, signal_result, current_pric
     symbol_trades_map[symbol].add(key)
 
     logger.success(f"🚀 AUTO-TRADE OPENED: {signal_type.upper()} {symbol} @ {trade_price} | SL: {trade_record['current_sl']}")
+
+    # Send Telegram notification for trade entry
+    try:
+        targets_list = trade_plan.get('targets', [])
+        tp_lines = []
+        for t in targets_list:
+            tp_lines.append(f"🎯 <b>TP{t['phase']}:</b> ₹{t['price']:.2f}")
+        tp_str = "\n".join(tp_lines)
+        
+        direction_emoji = '🟢 Buy CALL' if signal_type == 'bullish' else '🔴 Buy PUT'
+        
+        telegram_msg = (
+            f"🚀 <b>ALGO TRADE OPENED</b> 🚀\n\n"
+            f"<b>Symbol:</b> {symbol}\n"
+            f"<b>Direction:</b> {signal_type.upper()} ({direction_emoji})\n"
+            f"<b>Entry Price:</b> ₹{trade_price:.2f}\n"
+            f"<b>Stop Loss:</b> ₹{trade_record['current_sl']:.2f}\n\n"
+            f"<b>Targets:</b>\n{tp_str}\n\n"
+            f"<i>Time: {datetime.datetime.now().strftime('%Y-%m-%d %I:%M:%S %p')} IST</i>"
+        )
+        send_telegram_message(telegram_msg)
+    except Exception as telegram_err:
+        logger.error(f"Failed to send Telegram trade-opened notification: {telegram_err}")
 
     if socketio:
         socketio.emit('auto_trade_opened', trade_record)
@@ -323,6 +347,26 @@ def close_auto_trade(key, exit_price, reason="MANUAL_EXIT", socketio=None):
 
     # Log the closed trade details to the CSV file
     log_trade_to_csv(trade)
+
+    # Send Telegram notification for trade exit
+    try:
+        pnl = trade['pnl']
+        pnl_pct = trade['pnl_pct']
+        pnl_indicator = "🟢" if pnl >= 0 else "🔴"
+        
+        telegram_msg = (
+            f"🏁 <b>ALGO TRADE CLOSED</b> 🏁\n\n"
+            f"<b>Symbol:</b> {trade['symbol']}\n"
+            f"<b>Direction:</b> {trade['signal_type'].upper()}\n"
+            f"<b>Entry Price:</b> ₹{trade['entry_price']:.2f}\n"
+            f"<b>Exit Price:</b> ₹{trade['exit_price']:.2f}\n"
+            f"<b>Exit Reason:</b> {reason}\n\n"
+            f"💰 <b>Profit/Loss:</b> {pnl_indicator} <b>₹{pnl:+.2f}</b> ({pnl_pct:+.2f}%)\n\n"
+            f"<i>Time: {datetime.datetime.now().strftime('%Y-%m-%d %I:%M:%S %p')} IST</i>"
+        )
+        send_telegram_message(telegram_msg)
+    except Exception as telegram_err:
+        logger.error(f"Failed to send Telegram trade-closed notification: {telegram_err}")
 
     if socketio:
         socketio.emit('auto_trade_closed', trade)
