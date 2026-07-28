@@ -8,11 +8,26 @@ from constants.trade_management import (
     TRAILING_SL_ATR_BUFFER, ADX_RANGE_SCALING, ATR_FORWARD_CANDLES,
     PREDICTION_WEIGHTS, TREND_ACCELERATION_ADX_DELTA,
     TP_EXTENSION_ATR_MULTIPLIER, MOMENTUM_WEAKENING_HISTOGRAM_RATIO,
-    SL_TIGHTEN_ATR_MULTIPLIER
+    SL_TIGHTEN_ATR_MULTIPLIER, SL_MAX_PERCENT, ATR_MAX_PERCENT
 )
 from utils.logger import create_logger
 
 logger = create_logger('TradeManager')
+
+
+def normalize_signal_type(signal_type):
+    """
+    Normalize signal type from various formats to 'BUY' or 'SELL'.
+    Handles: 'bullish'/'bearish', 'BUY'/'SELL', 'BULLISH'/'BEARISH'
+    """
+    if not signal_type:
+        return None
+    s = str(signal_type).strip().upper()
+    if s in ('BULLISH', 'BUY', 'LONG'):
+        return 'BUY'
+    elif s in ('BEARISH', 'SELL', 'SHORT'):
+        return 'SELL'
+    return None
 
 
 def calculate_pivot_points(candles):
@@ -114,11 +129,29 @@ def calculate_vwap_bands(candles):
     }
 
 
+def sanitize_atr(atr, entry_price):
+    """
+    Validate and cap ATR to a sane range relative to entry price.
+    For Indian indices, ATR on 5m should be 10-40 pts (0.04%-0.17%).
+    Max allowed: ATR_MAX_PERCENT of entry (prevents absurd SL/TP).
+    """
+    if not atr or atr <= 0:
+        return None
+    max_atr = entry_price * ATR_MAX_PERCENT
+    if atr > max_atr:
+        logger.warn(f"ATR {atr:.2f} exceeds max allowed ({max_atr:.2f} = {ATR_MAX_PERCENT*100}% of {entry_price:.2f}). Capping.")
+        return max_atr
+    return atr
+
+
 def predict_price_range(entry, signal_type, atr, adx, market_trend, candles):
     """
     Predict realistic price movement range by combining multiple methods.
     Returns the final predicted range in points.
     """
+    # Normalize signal type
+    sig = normalize_signal_type(signal_type) or 'BUY'
+    
     predictions = []
     weights = []
 
@@ -132,7 +165,7 @@ def predict_price_range(entry, signal_type, atr, adx, market_trend, candles):
     pivots = calculate_pivot_points(candles)
     pivot_distance = 0
     if pivots:
-        if signal_type == 'BUY':
+        if sig == 'BUY':
             # Find nearest resistance above entry
             resistances = [pivots['R1'], pivots['R2'], pivots['R3'], pivots['prev_high']]
             above = [r - entry for r in resistances if r > entry]
@@ -153,7 +186,7 @@ def predict_price_range(entry, signal_type, atr, adx, market_trend, candles):
     vwap_bands = calculate_vwap_bands(candles)
     vwap_distance = 0
     if vwap_bands:
-        if signal_type == 'BUY':
+        if sig == 'BUY':
             # Target = VWAP + 1σ (conservative) or + 2σ (aggressive)
             vwap_distance = max(vwap_bands['upper_1sd'] - entry, 0)
             if vwap_distance == 0:
@@ -182,6 +215,10 @@ def predict_price_range(entry, signal_type, atr, adx, market_trend, candles):
 
     # Floor: never less than 2×ATR (otherwise SL and TP overlap)
     final_range = max(final_range, atr * 2.0)
+    
+    # Ceiling: cap at SL_MAX_PERCENT * 4 of entry (range should not be insane)
+    max_range = entry * SL_MAX_PERCENT * 4
+    final_range = min(final_range, max_range)
 
     logger.info(f"Range Prediction — ATR Est: {atr_range:.1f}, Pivot Dist: {pivot_distance:.1f}, "
                 f"VWAP Dist: {vwap_distance:.1f}, Raw: {raw_range:.1f}, "
@@ -192,13 +229,14 @@ def predict_price_range(entry, signal_type, atr, adx, market_trend, candles):
 
 def generate_phase_targets(entry, predicted_range, signal_type):
     """
-    Divide predicted range into 5 phase targets.
+    Divide predicted range into N phase targets (based on PHASE_PERCENTAGES).
     Returns list of dicts: [{phase, price, hit, hit_time}, ...]
     """
+    sig = normalize_signal_type(signal_type) or 'BUY'
     targets = []
     for i, pct in enumerate(PHASE_PERCENTAGES):
         distance = predicted_range * pct
-        if signal_type == 'BUY':
+        if sig == 'BUY':
             price = entry + distance
         else:
             price = entry - distance
@@ -217,9 +255,18 @@ def generate_phase_targets(entry, predicted_range, signal_type):
 def calculate_initial_sl(entry, atr, signal_type):
     """
     Calculate initial stop loss using ATR buffer.
+    Includes sanity bounds — SL never more than SL_MAX_PERCENT from entry.
     """
+    sig = normalize_signal_type(signal_type) or 'BUY'
     sl_distance = atr * INITIAL_SL_ATR_MULTIPLIER
-    if signal_type == 'BUY':
+    
+    # Sanity cap: SL distance should not exceed SL_MAX_PERCENT of entry
+    max_sl_distance = entry * SL_MAX_PERCENT
+    if sl_distance > max_sl_distance:
+        logger.warn(f"SL distance {sl_distance:.2f} exceeds max ({max_sl_distance:.2f} = {SL_MAX_PERCENT*100}% of {entry:.2f}). Capping.")
+        sl_distance = max_sl_distance
+    
+    if sig == 'BUY':
         sl = entry - sl_distance
     else:
         sl = entry + sl_distance
@@ -234,8 +281,10 @@ def trail_stop_loss(current_phase, entry, targets, atr, signal_type):
     Phase 1 = TP1 hit → SL moves to breakeven (entry)
     Phase 2+ = SL moves to previous TP - ATR buffer
     """
+    sig = normalize_signal_type(signal_type) or 'BUY'
+    
     if current_phase == 0:
-        return calculate_initial_sl(entry, atr, signal_type)
+        return calculate_initial_sl(entry, atr, sig)
 
     if current_phase == 1:
         # TP1 hit → move SL to breakeven
@@ -245,7 +294,7 @@ def trail_stop_loss(current_phase, entry, targets, atr, signal_type):
     prev_tp = targets[current_phase - 2]['price']  # -2 because list is 0-indexed
     buffer = atr * TRAILING_SL_ATR_BUFFER
 
-    if signal_type == 'BUY':
+    if sig == 'BUY':
         new_sl = prev_tp - buffer
     else:
         new_sl = prev_tp + buffer
@@ -294,21 +343,41 @@ def evaluate_dynamic_adjustments(adx_current, adx_prev, macd_histogram, atr, atr
 
 def generate_trade_plan(signal_type, entry, atr, adx, market_trend, candles):
     """
-    Master function: generates complete trade plan with 5-phase targets and initial SL.
+    Master function: generates complete trade plan with N-phase targets and initial SL.
     Called by signal_engine after a valid signal is produced.
     """
-    if signal_type == 'no_trade':
+    if signal_type == 'no_trade' or not signal_type:
+        return None
+
+    # Normalize signal type: bullish→BUY, bearish→SELL
+    sig = normalize_signal_type(signal_type)
+    if not sig:
+        logger.error(f"Cannot generate trade plan: unknown signal_type '{signal_type}'")
+        return None
+
+    # Sanitize ATR — cap to sane range
+    atr = sanitize_atr(atr, entry)
+    if not atr:
+        logger.error(f"Cannot generate trade plan: ATR is invalid/zero for entry {entry}")
         return None
 
     predicted_range, pivots, vwap_bands = predict_price_range(
-        entry, signal_type.upper(), atr, adx, market_trend, candles
+        entry, sig, atr, adx, market_trend, candles
     )
 
-    targets = generate_phase_targets(entry, predicted_range, signal_type.upper())
-    initial_sl = calculate_initial_sl(entry, atr, signal_type.upper())
+    targets = generate_phase_targets(entry, predicted_range, sig)
+    initial_sl = calculate_initial_sl(entry, atr, sig)
+    
+    # Final SL sanity check — must be within SL_MAX_PERCENT of entry
+    sl_distance = abs(entry - initial_sl)
+    max_allowed = entry * SL_MAX_PERCENT
+    if sl_distance > max_allowed:
+        logger.error(f"SL sanity FAILED: SL distance {sl_distance:.2f} > max allowed {max_allowed:.2f}. Rejecting trade.")
+        return None
 
     trade_plan = {
         'signal_type': signal_type,
+        'normalized_type': sig,
         'entry_price': round(entry, 2),
         'predicted_range': predicted_range,
         'targets': targets,
@@ -329,9 +398,10 @@ def generate_trade_plan(signal_type, entry, atr, adx, market_trend, candles):
         'current_phase': 0
     }
 
-    logger.info(f"Trade Plan Generated — {signal_type.upper()} @ {entry:.2f}, "
+    tp_prices = [t['price'] for t in targets]
+    logger.info(f"Trade Plan Generated — {sig} @ {entry:.2f}, "
                 f"Range: {predicted_range:.1f} pts, "
-                f"SL: {initial_sl:.2f}, "
-                f"TP1-TP5: {[t['price'] for t in targets]}")
+                f"SL: {initial_sl:.2f} ({sl_distance:.1f} pts), "
+                f"TP1-TP{len(targets)}: {tp_prices}")
 
     return trade_plan

@@ -459,19 +459,18 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
                                 const atrValObj = atrRef.current.find(a => a.time === param.time);
                                 const atrValue = atrValObj ? atrValObj.value : (entry * 0.001); // fallback
                                 
-                                // Dynamic 5-phase predicted target range
+                                // Dynamic 3-phase predicted target range
                                 const predictedRange = atrValue * 4.0;
-                                const tps = [];
-                                for (let k = 1; k <= 5; k++) {
-                                    const pct = k * 0.20;
+                                const phasePcts = [0.30, 0.60, 1.00];
+                                const tps = phasePcts.map((pct, idx) => {
                                     const price = signal.type === 'BUY' ? entry + (predictedRange * pct) : entry - (predictedRange * pct);
-                                    tps.push({
-                                        phase: k,
+                                    return {
+                                        phase: idx + 1,
                                         price: price,
                                         pct: Math.round(pct * 100),
                                         hit: false
-                                    });
-                                }
+                                    };
+                                });
                                 
                                 // Initial SL
                                 const initialSL = signal.type === 'BUY' ? entry - (atrValue * 2.0) : entry + (atrValue * 2.0);
@@ -491,7 +490,7 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
                                         
                                         if (signal.type === 'BUY') {
                                             // Check phase targets hit
-                                            for (let k = currentPhase; k < 5; k++) {
+                                            for (let k = currentPhase; k < 3; k++) {
                                                 if (high >= tps[k].price) {
                                                     tps[k].hit = true;
                                                     currentPhase = k + 1;
@@ -507,15 +506,19 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
                                             if (low <= currentSL) {
                                                 tradeStatus = 'stopped';
                                                 exitPrice = currentSL;
-                                                exitReason = currentPhase >= 1 ? 'Stopped in Profit' : 'Stopped in Loss';
-                                            } else if (currentPhase === 5) {
+                                                if (currentSL === entry) {
+                                                    exitReason = 'Stopped at Breakeven';
+                                                } else {
+                                                    exitReason = currentSL > entry ? 'Stopped in Profit' : 'Stopped in Loss';
+                                                }
+                                            } else if (currentPhase === 3) {
                                                 tradeStatus = 'target_reached';
-                                                exitPrice = tps[4].price;
-                                                exitReason = 'Target 5 Reached';
+                                                exitPrice = tps[2].price;
+                                                exitReason = 'Target 3 Reached';
                                             }
                                         } else {
                                             // SELL
-                                            for (let k = currentPhase; k < 5; k++) {
+                                            for (let k = currentPhase; k < 3; k++) {
                                                 if (low <= tps[k].price) {
                                                     tps[k].hit = true;
                                                     currentPhase = k + 1;
@@ -531,11 +534,15 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
                                             if (high >= currentSL) {
                                                 tradeStatus = 'stopped';
                                                 exitPrice = currentSL;
-                                                exitReason = currentPhase >= 1 ? 'Stopped in Profit' : 'Stopped in Loss';
-                                            } else if (currentPhase === 5) {
+                                                if (currentSL === entry) {
+                                                    exitReason = 'Stopped at Breakeven';
+                                                } else {
+                                                    exitReason = currentSL < entry ? 'Stopped in Profit' : 'Stopped in Loss';
+                                                }
+                                            } else if (currentPhase === 3) {
                                                 tradeStatus = 'target_reached';
-                                                exitPrice = tps[4].price;
-                                                exitReason = 'Target 5 Reached';
+                                                exitPrice = tps[2].price;
+                                                exitReason = 'Target 3 Reached';
                                             }
                                         }
                                         j++;
@@ -580,8 +587,8 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
                                         title: `Trailed SL: ₹${currentSL.toFixed(2)}`,
                                     });
 
-                                    // Create 5-Phase TP lines with distinct shades of green
-                                    const colors = ['#81c784', '#66bb6a', '#4caf50', '#43a047', '#2e7d32'];
+                                    // Create 3-Phase TP lines with distinct shades of green
+                                    const colors = ['#81c784', '#4caf50', '#2e7d32'];
                                     tps.forEach((tp, idx) => {
                                         const line = seriesRef.current.createPriceLine({
                                             price: tp.price,
@@ -858,7 +865,16 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
                             markersManagerRef.current.setMarkers(markers);
                         }
 
-                        chartRef.current.timeScale().fitContent();
+                        // Zoom in: Show the last 60 candles instead of squeezing all data
+                        const totalBars = uniqueData.length;
+                        if (totalBars > 60) {
+                            chartRef.current.timeScale().setVisibleRange({
+                                from: uniqueData[totalBars - 60].time,
+                                to: uniqueData[totalBars - 1].time
+                            });
+                        } else {
+                            chartRef.current.timeScale().fitContent();
+                        }
                     }
                     setIsLoading(false);
                 } else {
@@ -1060,6 +1076,7 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
                         <span className={`font-bold uppercase text-[9px] px-1.5 py-0.5 rounded ${
                             hoveredSignal.status === 'active' ? 'bg-[#089981]/20 text-[#089981]' :
                             hoveredSignal.exitReason.includes('Profit') || hoveredSignal.exitReason.includes('Reached') ? 'bg-[#26a69a]/20 text-[#26a69a]' :
+                            hoveredSignal.exitReason.includes('Breakeven') ? 'bg-[#ff9800]/20 text-[#ff9800]' :
                             'bg-[#f23645]/20 text-[#f23645]'
                         }`}>
                             {hoveredSignal.exitReason}

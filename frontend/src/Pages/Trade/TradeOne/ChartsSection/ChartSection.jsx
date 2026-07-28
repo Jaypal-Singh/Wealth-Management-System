@@ -25,7 +25,7 @@ function ChartSection() {
   const isMobileView = location.pathname.includes('/trade/chart');
   const { socket, isConnected } = useSocket();
 
-  const [interval, setInterval] = React.useState('ONE_MINUTE');
+  const [interval, setInterval] = React.useState('FIVE_MINUTE');
   const [showIntervalMenu, setShowIntervalMenu] = React.useState(false);
 
   const intervals = [

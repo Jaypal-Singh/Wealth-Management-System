@@ -371,6 +371,24 @@ def start_scheduler():
     # 4. Auto Square-off Cron: Mon-Fri at 3:15 PM IST
     scheduler.add_job(run_auto_square_off, 'cron', hour=15, minute=15, day_of_week='mon-fri')
     
+    # 5. Auto Index Scanner: Every 5 minutes during market hours (9:20 AM - 3:10 PM IST, Mon-Fri)
+    # Starts at 9:20 (5 min after market open to let data stabilize)
+    # Stops at 3:10 (5 min before square-off to avoid late entries)
+    try:
+        from cron.index_scanner import run_signal_scan_all_indices
+        scheduler.add_job(
+            run_signal_scan_all_indices,
+            'interval',
+            minutes=5,
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=60,
+            id='index_scanner'
+        )
+        cron_logger.info("Index scanner cron registered (every 5 min, market hours only)")
+    except Exception as scanner_err:
+        cron_logger.error(f"Failed to register index scanner cron: {scanner_err}")
+    
     scheduler.start()
     cron_logger.success("Background scheduler started successfully.")
     

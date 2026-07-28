@@ -2,12 +2,17 @@
 Auto-Trader Engine for Paper Trading.
 Executes paper trades based on Phase 1 Strategy Signals, updates active trades with live tick prices,
 trails stop losses phase-by-phase, and closes trades automatically on SL/TP hits.
+Includes smart exit: time-based, momentum weakening, profit protection, and smart trailing.
 """
 import time
 import datetime
 from models.order import Order
 from models.user import User
-from signals.trade_manager import generate_trade_plan, trail_stop_loss
+from signals.trade_manager import generate_trade_plan, trail_stop_loss, normalize_signal_type, evaluate_dynamic_adjustments
+from constants.trade_management import (
+    STUCK_TRADE_MAX_MINUTES, STUCK_TRADE_PNL_THRESHOLD,
+    BREAKEVEN_TRIGGER_PNL_PERCENT, SMART_TRAIL_ATR_MULTIPLIER, SL_MAX_PERCENT
+)
 from utils.logger import create_logger
 from utils.csv_logger import log_trade_to_csv
 from utils.telegram_notifier import send_telegram_message
@@ -21,11 +26,13 @@ active_auto_trades = {}
 symbol_trades_map = {}
 # Global toggle status: { user_id: True/False }
 auto_trade_enabled_map = {}
+# Signal cooldown tracker: { symbol: last_signal_timestamp }
+signal_cooldown_map = {}
 
 
 def is_auto_trade_enabled(user_id):
     """Check if auto-trader is enabled for given user ID."""
-    return auto_trade_enabled_map.get(str(user_id), False)
+    return auto_trade_enabled_map.get(str(user_id), True)
 
 
 def set_auto_trade_enabled(user_id, enabled):
@@ -49,11 +56,30 @@ def get_all_active_trades(user_id=None):
     return active_auto_trades
 
 
+def check_signal_cooldown(symbol, cooldown_seconds=600):
+    """
+    Check if enough time has passed since last signal for this symbol.
+    Returns True if trade is allowed, False if still in cooldown.
+    """
+    now = time.time()
+    last_signal_time = signal_cooldown_map.get(symbol, 0)
+    if now - last_signal_time < cooldown_seconds:
+        remaining = int(cooldown_seconds - (now - last_signal_time))
+        logger.info(f"Signal cooldown active for {symbol}: {remaining}s remaining")
+        return False
+    return True
+
+
+def update_signal_cooldown(symbol):
+    """Record that a signal was acted upon for cooldown tracking."""
+    signal_cooldown_map[symbol] = time.time()
+
+
 def evaluate_and_trigger_auto_trade(user_id, symbol, signal_result, current_price, socketio=None):
     """
     Check if signal justifies opening a paper trade automatically.
     Called when signal_engine produces a valid 'bullish' or 'bearish' signal.
-    Supports signals evaluated on 1min and 5min timeframes.
+    Supports signals evaluated on 1m and 5m timeframes.
     """
     u_str = str(user_id)
     if not is_auto_trade_enabled(u_str):
@@ -83,6 +109,10 @@ def evaluate_and_trigger_auto_trade(user_id, symbol, signal_result, current_pric
             logger.info(f"Auto-Trader: Signal flipped to {signal_type}, closing existing trade...")
             close_auto_trade(key, current_price, reason="SIGNAL_FLIPPED", socketio=socketio)
 
+    # Signal cooldown check (minimum 10 min = 600s between trades on same symbol)
+    if not check_signal_cooldown(symbol, cooldown_seconds=600):
+        return None
+
     user = User.objects(id=user_id).first()
     if not user:
         logger.error(f"Auto-Trader: User {user_id} not found")
@@ -97,16 +127,55 @@ def evaluate_and_trigger_auto_trade(user_id, symbol, signal_result, current_pric
         logger.warn(f"Auto-Trader: Insufficient balance ({user.tradingBalance}) for cost {estimated_cost}")
         return None
 
-    # Calculate ATR, ADX, Market Trend from signal metadata if available
-    indicators = signal_result.get('indicators') or signal_result.get('underlying', {}).get('market_state', {})
-    atr = indicators.get('atr') or (trade_price * 0.005) # fallback 0.5%
-    adx = indicators.get('adx') or 25.0
-    market_trend = indicators.get('trend_state') or indicators.get('market_trend') or 'strong_uptrend'
+    # Extract ATR, ADX, Market Trend from signal metadata
+    # Primary: from active_result.underlying.market_state (dual timeframe mode)
+    active_result = signal_result.get('active_result', signal_result)
+    if isinstance(active_result, dict):
+        market_state = active_result.get('underlying', {}).get('market_state', {})
+    else:
+        market_state = {}
+
+    atr = market_state.get('atr')
+    adx = market_state.get('adx')
+    market_trend = market_state.get('trend_state') or market_state.get('market_trend')
+
+    # Fallback to top-level indicators
+    if not atr:
+        indicators = signal_result.get('indicators', {})
+        atr = indicators.get('atr')
+    if not adx:
+        indicators = signal_result.get('indicators', {})
+        adx = indicators.get('adx')
+
+    # STRICT: If ATR is unavailable or zero, DO NOT trade
+    if not atr or float(atr) <= 0:
+        logger.error(f"Auto-Trader: ATR unavailable for {symbol}. Cannot trade without valid ATR.")
+        return None
+
+    atr = float(atr)
+    adx = float(adx) if adx else 25.0
+    market_trend = market_trend or 'weak_trend'
+    
+    # ATR sanity check: must be reasonable for an index
+    max_atr = trade_price * 0.005  # 0.5% of price
+    if atr > max_atr:
+        logger.warn(f"Auto-Trader: ATR {atr:.2f} exceeds sanity max {max_atr:.2f} for {symbol}. Capping.")
+        atr = max_atr
+
     candles = signal_result.get('raw_candles', [])
 
-    # Generate 5-phase trade plan
+    # Generate 3-phase trade plan (now with proper signal normalization + sanity)
     trade_plan = generate_trade_plan(signal_type, trade_price, atr, adx, market_trend, candles)
     if not trade_plan:
+        logger.warn(f"Auto-Trader: Trade plan generation failed for {symbol} (likely sanity check)")
+        return None
+
+    # Final SL sanity guard: reject if SL is absurdly far
+    initial_sl = trade_plan['stop_loss']['initial']
+    sl_distance = abs(trade_price - initial_sl)
+    max_sl = trade_price * SL_MAX_PERCENT  # 1.5% max
+    if sl_distance > max_sl:
+        logger.error(f"Auto-Trader: SL distance {sl_distance:.2f} > max {max_sl:.2f}. Rejecting trade.")
         return None
 
     transaction_type = 'BUY' if signal_type == 'bullish' else 'SELL'
@@ -148,6 +217,8 @@ def evaluate_and_trigger_auto_trade(user_id, symbol, signal_result, current_pric
         'transaction_type': transaction_type,
         'entry_price': trade_price,
         'current_price': trade_price,
+        'highest_price': trade_price,   # Track highest price since entry for smart trailing
+        'lowest_price': trade_price,    # Track lowest price since entry for smart trailing
         'quantity': quantity,
         'trade_plan': trade_plan,
         'current_phase': 0,
@@ -156,6 +227,7 @@ def evaluate_and_trigger_auto_trade(user_id, symbol, signal_result, current_pric
         'status': 'active',
         'pnl': 0.0,
         'pnl_pct': 0.0,
+        'breakeven_activated': False,    # True once profit protection kicks in
         'created_at': datetime.datetime.utcnow().isoformat(),
         'updated_at': datetime.datetime.utcnow().isoformat()
     }
@@ -165,7 +237,10 @@ def evaluate_and_trigger_auto_trade(user_id, symbol, signal_result, current_pric
         symbol_trades_map[symbol] = set()
     symbol_trades_map[symbol].add(key)
 
-    logger.success(f"🚀 AUTO-TRADE OPENED: {signal_type.upper()} {symbol} @ {trade_price} | SL: {trade_record['current_sl']}")
+    # Record signal cooldown
+    update_signal_cooldown(symbol)
+
+    logger.success(f"🚀 AUTO-TRADE OPENED: {signal_type.upper()} {symbol} @ {trade_price} | SL: {trade_record['current_sl']} ({sl_distance:.1f} pts)")
 
     # Send Telegram notification for trade entry
     try:
@@ -182,7 +257,7 @@ def evaluate_and_trigger_auto_trade(user_id, symbol, signal_result, current_pric
             f"<b>Symbol:</b> {symbol}\n"
             f"<b>Direction:</b> {signal_type.upper()} ({direction_emoji})\n"
             f"<b>Entry Price:</b> ₹{trade_price:.2f}\n"
-            f"<b>Stop Loss:</b> ₹{trade_record['current_sl']:.2f}\n\n"
+            f"<b>Stop Loss:</b> ₹{trade_record['current_sl']:.2f} ({sl_distance:.1f} pts)\n\n"
             f"<b>Targets:</b>\n{tp_str}\n\n"
             f"<i>Time: {datetime.datetime.now().strftime('%Y-%m-%d %I:%M:%S %p')} IST</i>"
         )
@@ -199,7 +274,8 @@ def evaluate_and_trigger_auto_trade(user_id, symbol, signal_result, current_pric
 def process_live_price_tick(symbol, current_price, socketio=None):
     """
     Process incoming price ticks for all active trades matching the symbol using O(1) index lookup.
-    Updates P&L, checks TP targets phase progression, trails Stop Loss, and handles auto square-off.
+    Updates P&L, checks TP targets phase progression, trails Stop Loss, handles auto square-off,
+    and applies smart exit logic (time-based, profit protection, momentum weakening).
     """
     price = float(current_price)
     if price <= 0:
@@ -222,6 +298,12 @@ def process_live_price_tick(symbol, current_price, socketio=None):
         trade['current_price'] = price
         trade['updated_at'] = datetime.datetime.utcnow().isoformat()
 
+        # Track highest/lowest price since entry for smart trailing
+        if signal_type == 'bullish':
+            trade['highest_price'] = max(trade.get('highest_price', entry), price)
+        else:
+            trade['lowest_price'] = min(trade.get('lowest_price', entry), price)
+
         # Calculate current un-realized P&L
         if signal_type == 'bullish':
             pnl = (price - entry) * trade['quantity']
@@ -237,6 +319,15 @@ def process_live_price_tick(symbol, current_price, socketio=None):
         targets = trade_plan['targets']
         current_phase = trade['current_phase']
         atr = trade_plan['market_context']['atr']
+
+        # ---------------------------------------------------------------------
+        # 0. SMART EXIT: Profit Protection — Move SL to breakeven early
+        # ---------------------------------------------------------------------
+        if not trade.get('breakeven_activated', False) and pnl_pct > (BREAKEVEN_TRIGGER_PNL_PERCENT * 100):
+            trade['current_sl'] = entry
+            trade['breakeven_activated'] = True
+            trade_plan['stop_loss']['current'] = entry
+            logger.info(f"🛡️ PROFIT PROTECTION: {symbol} SL moved to breakeven @ {entry:.2f} (PnL: {pnl_pct:.2f}%)")
 
         # ---------------------------------------------------------------------
         # 1. Check TP Target Phase Progression
@@ -258,22 +349,71 @@ def process_live_price_tick(symbol, current_price, socketio=None):
             trade['current_phase'] = new_phase
             trade_plan['current_phase'] = new_phase
             
-            # Trailed SL logic based on new phase
-            new_sl = trail_stop_loss(new_phase, entry, targets, atr, signal_type.upper())
-            trade['current_sl'] = new_sl
-            trade_plan['stop_loss']['current'] = new_sl
+            # Standard trailing SL logic based on new phase
+            sig = normalize_signal_type(signal_type) or 'BUY'
+            new_sl = trail_stop_loss(new_phase, entry, targets, atr, sig)
+            
+            # Smart trailing: Also consider highest/lowest price based trail
+            if new_phase >= 1:
+                if signal_type == 'bullish':
+                    smart_sl = trade.get('highest_price', price) - (atr * SMART_TRAIL_ATR_MULTIPLIER)
+                    new_sl = max(new_sl, smart_sl)  # Use the tighter (higher) SL
+                else:
+                    smart_sl = trade.get('lowest_price', price) + (atr * SMART_TRAIL_ATR_MULTIPLIER)
+                    new_sl = min(new_sl, smart_sl)  # Use the tighter (lower) SL
+            
+            trade['current_sl'] = round(new_sl, 2)
+            trade_plan['stop_loss']['current'] = round(new_sl, 2)
             trade_plan['stop_loss']['phase'] = new_phase
-            logger.info(f"🛡️ Auto-Trade {symbol}: SL Trailed to {new_sl} (Phase {new_phase})")
+            logger.info(f"🛡️ Auto-Trade {symbol}: SL Trailed to {new_sl:.2f} (Phase {new_phase})")
 
         # ---------------------------------------------------------------------
-        # 2. Check Exit Conditions (Stop Loss or Final TP5 Hit)
+        # 2. Smart Trailing on Every Tick (after TP1 is hit)
+        # ---------------------------------------------------------------------
+        elif current_phase >= 1 and new_phase == current_phase:
+            # Keep trailing even between TP phases
+            if signal_type == 'bullish':
+                smart_sl = trade.get('highest_price', price) - (atr * SMART_TRAIL_ATR_MULTIPLIER)
+                if smart_sl > trade['current_sl']:
+                    trade['current_sl'] = round(smart_sl, 2)
+                    trade_plan['stop_loss']['current'] = round(smart_sl, 2)
+            else:
+                smart_sl = trade.get('lowest_price', price) + (atr * SMART_TRAIL_ATR_MULTIPLIER)
+                if smart_sl < trade['current_sl']:
+                    trade['current_sl'] = round(smart_sl, 2)
+                    trade_plan['stop_loss']['current'] = round(smart_sl, 2)
+
+        # ---------------------------------------------------------------------
+        # 3. Check Exit Conditions (Stop Loss, Final TP, or Time-based)
         # ---------------------------------------------------------------------
         current_sl = trade['current_sl']
         sl_hit = (price <= current_sl) if signal_type == 'bullish' else (price >= current_sl)
-        tp5_hit = targets[-1]['hit'] if targets else False
+        final_tp_hit = targets[-1]['hit'] if targets else False
 
-        if sl_hit or tp5_hit:
-            exit_reason = "TARGET_5_REACHED" if tp5_hit else ("STOPPED_IN_PROFIT" if current_phase >= 1 else "STOP_LOSS_HIT")
+        # Time-based exit: if trade is stuck with tiny PnL for too long
+        time_based_exit = False
+        try:
+            created_at = datetime.datetime.fromisoformat(trade['created_at'])
+            elapsed_minutes = (datetime.datetime.utcnow() - created_at).total_seconds() / 60
+            if elapsed_minutes > STUCK_TRADE_MAX_MINUTES and abs(pnl_pct / 100) < STUCK_TRADE_PNL_THRESHOLD:
+                time_based_exit = True
+                logger.info(f"⏰ Auto-Trade {symbol}: Stuck for {elapsed_minutes:.0f} min with {pnl_pct:.2f}% PnL. Time-based exit.")
+        except Exception:
+            pass
+
+        if sl_hit or final_tp_hit or time_based_exit:
+            if final_tp_hit:
+                exit_reason = f"TARGET_{len(targets)}_REACHED"
+            elif time_based_exit:
+                exit_reason = "TIME_BASED_EXIT"
+            elif current_sl == entry:
+                exit_reason = "STOPPED_AT_BREAKEVEN"
+            elif current_phase >= 1:
+                # Check if current_sl locks in profit
+                is_profitable = (current_sl > entry) if signal_type == 'bullish' else (current_sl < entry)
+                exit_reason = "STOPPED_IN_PROFIT" if is_profitable else "STOPPED_AT_BREAKEVEN"
+            else:
+                exit_reason = "STOP_LOSS_HIT"
             close_auto_trade(key, price, reason=exit_reason, socketio=socketio)
         else:
             if socketio:
@@ -312,6 +452,7 @@ def close_auto_trade(key, exit_price, reason="MANUAL_EXIT", socketio=None):
         final_pnl = (entry - trade['exit_price']) * qty
 
     trade['pnl'] = round(final_pnl, 2)
+    trade['pnl_pct'] = round((final_pnl / (entry * qty)) * 100, 2) if entry > 0 else 0.0
 
     # Return balance + PnL
     if user:
@@ -343,7 +484,7 @@ def close_auto_trade(key, exit_price, reason="MANUAL_EXIT", socketio=None):
     )
     exit_order.save()
 
-    logger.success(f"🏁 AUTO-TRADE CLOSED: {trade['symbol']} @ {trade['exit_price']} | Reason: {reason} | P&L: ₹{trade['pnl']}")
+    logger.success(f"🏁 AUTO-TRADE CLOSED: {trade['symbol']} @ {trade['exit_price']} | Reason: {reason} | P&L: ₹{trade['pnl']} ({trade['pnl_pct']:+.2f}%)")
 
     # Log the closed trade details to the CSV file
     log_trade_to_csv(trade)

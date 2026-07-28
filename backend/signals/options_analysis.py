@@ -76,17 +76,39 @@ def classify_oi_buildup(price_change, oi_change):
 
 def check_oi_confirmation(bias, ce_buildup, pe_buildup):
     """
-    Confirm signal using ATM strike options buildup pattern:
-    - Bullish confirmed = Call (CE) me Long Buildup, YA Put (PE) me Short Covering
-    - Bearish confirmed = Put (PE) me Long Buildup, YA Call (CE) me Short Covering
+    OI Confirmation — RELAXED "must not contradict" approach.
+    
+    Instead of requiring positive confirmation (which blocks ~70% of valid signals
+    because OI data is often "Neutral"), we now:
+    - ALLOW trade if OI is Neutral (no data ≠ contradiction)
+    - ALLOW trade if OI confirms the bias (positive confirmation)
+    - BLOCK trade ONLY if OI directly contradicts the bias
+    
+    Contradiction patterns:
+    - Bullish bias blocked if: CE has Short Buildup (fresh bearish on calls) 
+      AND PE has Long Buildup (fresh bearish confirmation on puts)
+    - Bearish bias blocked if: CE has Long Buildup (fresh bullish on calls)
+      AND PE has Short Covering (weak bounce, not bearish conviction)
     """
     if bias == "bullish":
-        if ce_buildup == "Long Buildup" or pe_buildup == "Short Covering":
-            return True
+        # Block ONLY if both CE and PE show bearish conviction
+        if ce_buildup == "Short Buildup" and pe_buildup == "Long Buildup":
+            return False  # Strong bearish OI contradicts bullish bias
+        # Also block if CE shows Short Buildup alone (strong bearish on calls)
+        if ce_buildup == "Short Buildup" and pe_buildup not in ["Neutral", "Short Covering"]:
+            return False
+        return True  # Neutral, positive confirmation, or non-contradictory = OK
+        
     elif bias == "bearish":
-        if pe_buildup == "Long Buildup" or ce_buildup == "Short Covering":
-            return True
-            
+        # Block ONLY if both CE and PE show bullish conviction
+        if ce_buildup == "Long Buildup" and pe_buildup == "Short Covering":
+            return False  # Strong bullish OI contradicts bearish bias
+        # Also block if PE shows Short Covering alone with no bearish support
+        if pe_buildup == "Short Covering" and ce_buildup not in ["Neutral", "Short Buildup"]:
+            return False
+        return True  # Neutral, positive confirmation, or non-contradictory = OK
+    
+    # Neutral bias = no trade anyway
     return False
 
 def calculate_pcr(quotes, option_tokens):

@@ -29,7 +29,7 @@ const MobileStockDetails = () => {
     const safePercent = stock.percent != null ? (typeof stock.percent === 'number' ? stock.percent : parseFloat(String(stock.percent).replace(/,/g, ''))) || 0 : 0;
     const safeIsUp = stock.isUp != null ? stock.isUp : safeChange >= 0;
 
-    const [timeRange, setTimeRange] = useState('1m');
+    const [timeRange, setTimeRange] = useState('5m');
     const [activeRatioPage, setActiveRatioPage] = useState(0);
     const [isMarketDepthOpen, setIsMarketDepthOpen] = useState(false);
 

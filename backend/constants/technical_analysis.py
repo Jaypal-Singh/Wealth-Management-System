@@ -2,6 +2,7 @@
 Central Constants for Technical Analysis Engine.
 All tunable parameters, thresholds, and configuration values
 used across technical.py, signal_engine.py, and options_analysis.py.
+Optimized for Indian Index (Nifty, BankNifty, FinNifty, MidcpNifty, Sensex) trading.
 """
 
 # ============================================================
@@ -70,8 +71,9 @@ REGIME_WEIGHTS = {
 # Technical Bias Score Thresholds (per regime)
 # ============================================================
 # Sideways max possible: RSI(2.0) + MACD(0.25) + EMA(0.25) + VWAP(0.5) = 3.0
-BIAS_THRESHOLD_SIDEWAYS_BULL = 1.5
-BIAS_THRESHOLD_SIDEWAYS_BEAR = -1.5
+# Tightened to 2.0 (66%) — only trade strong mean-reversion signals in chop
+BIAS_THRESHOLD_SIDEWAYS_BULL = 2.0
+BIAS_THRESHOLD_SIDEWAYS_BEAR = -2.0
 
 # Trending/Weak max possible: RSI(0.5/1) + MACD(1.5/1) + EMA(1.0) + VWAP(1.0) = 4.0
 BIAS_THRESHOLD_TRENDING_BULL = 2.0
@@ -86,6 +88,16 @@ PCR_BEARISH_MAX = 1.3      # PCR above this when bearish = skip trade
 # ============================================================
 # Candle History & Staleness
 # ============================================================
+# Dynamic per timeframe — API returns max ~2000 candles
+CANDLE_HISTORY_DAYS_MAP = {
+    'ONE_MINUTE': 3,          # 3 days × 375 candles/day ≈ 1,125 candles
+    'FIVE_MINUTE': 7,         # 7 days × 75 candles/day ≈ 525 candles
+    'FIFTEEN_MINUTE': 15,     # 15 days
+    'THIRTY_MINUTE': 30,      # 30 days
+    'ONE_HOUR': 60,           # 60 days
+    'ONE_DAY': 365            # 1 year
+}
+# Default fallback
 CANDLE_HISTORY_DAYS = 7               # How many days of candle history to fetch
 MIN_CANDLES_REQUIRED = 35             # Minimum candles needed (MACD needs 26+9 = 35)
 STALENESS_MULTIPLIER = 3             # Staleness threshold = interval_seconds * this
