@@ -30,6 +30,48 @@ auto_trade_enabled_map = {}
 signal_cooldown_map = {}
 
 
+def initialize_auto_trader():
+    """Load all active trades from MongoDB history collection at startup."""
+    try:
+        from models.trade_history import TradeHistory
+        active_docs = TradeHistory.objects(status='active')
+        for doc in active_docs:
+            u_str = str(doc.userId.id)
+            key = f"{u_str}_{doc.symbol}"
+            trade_record = {
+                'trade_id': doc.orderId,
+                'user_id': u_str,
+                'symbol': doc.symbol,
+                'signal_type': doc.signal_type,
+                'transaction_type': doc.transaction_type,
+                'entry_price': doc.entry_price,
+                'current_price': doc.current_price,
+                'highest_price': doc.highest_price,
+                'lowest_price': doc.lowest_price,
+                'quantity': doc.quantity,
+                'trade_plan': doc.trade_plan,
+                'current_phase': doc.current_phase,
+                'current_sl': doc.current_sl,
+                'initial_sl': doc.initial_sl,
+                'status': doc.status,
+                'pnl': doc.pnl,
+                'pnl_pct': doc.pnl_pct,
+                'created_at': doc.createdAt.isoformat() if doc.createdAt else datetime.datetime.utcnow().isoformat(),
+                'updated_at': doc.updatedAt.isoformat() if doc.updatedAt else datetime.datetime.utcnow().isoformat(),
+                'timeframe': doc.timeframe
+            }
+            active_auto_trades[key] = trade_record
+            if doc.symbol not in symbol_trades_map:
+                symbol_trades_map[doc.symbol] = set()
+            symbol_trades_map[doc.symbol].add(key)
+        logger.info(f"Auto-Trader initialized with {len(active_auto_trades)} active trades from MongoDB history.")
+    except Exception as e:
+        logger.error(f"Failed to initialize active trades from DB: {e}")
+
+# Run active trades recovery from DB on import
+initialize_auto_trader()
+
+
 def is_auto_trade_enabled(user_id):
     """Check if auto-trader is enabled for given user ID."""
     return auto_trade_enabled_map.get(str(user_id), True)
@@ -180,7 +222,7 @@ def evaluate_and_trigger_auto_trade(user_id, symbol, signal_result, current_pric
 
     transaction_type = 'BUY' if signal_type == 'bullish' else 'SELL'
     
-    # Save base order to database
+    # Save base order to database (using CARRYFORWARD for swing trading as requested)
     order = Order(
         userId=user,
         variety='NORMAL',
@@ -189,7 +231,7 @@ def evaluate_and_trigger_auto_trade(user_id, symbol, signal_result, current_pric
         transactiontype=transaction_type,
         exchange='NSE',
         ordertype='MARKET',
-        producttype='INTRADAY',
+        producttype='CARRYFORWARD',
         price=trade_price,
         marketPriceAtOrder=trade_price,
         quantity=quantity,
@@ -207,6 +249,34 @@ def evaluate_and_trigger_auto_trade(user_id, symbol, signal_result, current_pric
     user.tradingBalance -= estimated_cost
     user.save()
     order.save()
+
+    active_timeframe = signal_result.get('active_timeframe') or signal_result.get('interval') or 'FIVE_MINUTE'
+
+    # Save to MongoDB history collection
+    try:
+        from models.trade_history import TradeHistory
+        trade_doc = TradeHistory(
+            userId=user,
+            orderId=str(order.id),
+            symbol=symbol,
+            signal_type=signal_type,
+            transaction_type=transaction_type,
+            entry_price=trade_price,
+            current_price=trade_price,
+            highest_price=trade_price,
+            lowest_price=trade_price,
+            quantity=quantity,
+            trade_plan=trade_plan,
+            current_phase=0,
+            current_sl=trade_plan['stop_loss']['initial'],
+            initial_sl=trade_plan['stop_loss']['initial'],
+            status='active',
+            timeframe=active_timeframe
+        )
+        trade_doc.save()
+        logger.info(f"Saved active trade {symbol} to history database collection.")
+    except Exception as db_err:
+        logger.error(f"Failed to save TradeHistory record: {db_err}")
 
     # Create active trade dict
     trade_record = {
@@ -229,7 +299,8 @@ def evaluate_and_trigger_auto_trade(user_id, symbol, signal_result, current_pric
         'pnl_pct': 0.0,
         'breakeven_activated': False,    # True once profit protection kicks in
         'created_at': datetime.datetime.utcnow().isoformat(),
-        'updated_at': datetime.datetime.utcnow().isoformat()
+        'updated_at': datetime.datetime.utcnow().isoformat(),
+        'timeframe': active_timeframe
     }
 
     active_auto_trades[key] = trade_record
@@ -416,6 +487,22 @@ def process_live_price_tick(symbol, current_price, socketio=None):
                 exit_reason = "STOP_LOSS_HIT"
             close_auto_trade(key, price, reason=exit_reason, socketio=socketio)
         else:
+            # Update database record
+            try:
+                from models.trade_history import TradeHistory
+                TradeHistory.objects(orderId=trade['trade_id']).update_one(
+                    set__current_price=price,
+                    set__highest_price=trade['highest_price'],
+                    set__lowest_price=trade['lowest_price'],
+                    set__current_phase=trade['current_phase'],
+                    set__current_sl=trade['current_sl'],
+                    set__pnl=trade['pnl'],
+                    set__pnl_pct=trade['pnl_pct'],
+                    set__trade_plan=trade_plan
+                )
+            except Exception as db_err:
+                logger.error(f"Failed to update TradeHistory in DB: {db_err}")
+
             if socketio:
                 socketio.emit('auto_trade_updated', trade)
 
@@ -460,7 +547,7 @@ def close_auto_trade(key, exit_price, reason="MANUAL_EXIT", socketio=None):
         user.tradingBalance += max(refund, 0.0)
         user.save()
 
-    # Record Exit Order in DB
+    # Record Exit Order in DB (CARRYFORWARD for swing trading as requested)
     exit_order = Order(
         userId=user,
         variety='NORMAL',
@@ -469,7 +556,7 @@ def close_auto_trade(key, exit_price, reason="MANUAL_EXIT", socketio=None):
         transactiontype='SELL' if trade['transaction_type'] == 'BUY' else 'BUY',
         exchange='NSE',
         ordertype='MARKET',
-        producttype='INTRADAY',
+        producttype='CARRYFORWARD',
         price=trade['exit_price'],
         marketPriceAtOrder=trade['exit_price'],
         quantity=qty,
@@ -483,6 +570,20 @@ def close_auto_trade(key, exit_price, reason="MANUAL_EXIT", socketio=None):
         tag='ALGO_AUTO_SQUAREOFF'
     )
     exit_order.save()
+
+    # Update database record status to complete
+    try:
+        from models.trade_history import TradeHistory
+        TradeHistory.objects(orderId=trade['trade_id']).update_one(
+            set__status='complete',
+            set__exit_price=trade['exit_price'],
+            set__exit_reason=reason,
+            set__pnl=trade['pnl'],
+            set__pnl_pct=trade['pnl_pct']
+        )
+        logger.info(f"Updated TradeHistory record status for {trade['symbol']} to complete.")
+    except Exception as db_err:
+        logger.error(f"Failed to update TradeHistory record in close: {db_err}")
 
     logger.success(f"🏁 AUTO-TRADE CLOSED: {trade['symbol']} @ {trade['exit_price']} | Reason: {reason} | P&L: ₹{trade['pnl']} ({trade['pnl_pct']:+.2f}%)")
 

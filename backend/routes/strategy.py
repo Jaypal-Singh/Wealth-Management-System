@@ -117,3 +117,46 @@ def manual_close_trade():
         }), 200
     except Exception as e:
         return jsonify({'success': False, 'message': 'Failed to close trade', 'error': str(e)}), 500
+
+
+@strategy_bp.route('/history', methods=['GET'])
+@protect
+def get_trade_history():
+    try:
+        from models.trade_history import TradeHistory
+        user_id = g.user.id
+        # Return all trades (both active and completed) ordered by date
+        trades = TradeHistory.objects(userId=user_id).order_by('-createdAt')
+        
+        serialized_trades = []
+        for t in trades:
+            serialized_trades.append({
+                'id': str(t.id),
+                'symbol': t.symbol,
+                'signal_type': t.signal_type,
+                'transaction_type': t.transaction_type,
+                'entry_price': t.entry_price,
+                'current_price': t.current_price,
+                'highest_price': t.highest_price,
+                'lowest_price': t.lowest_price,
+                'quantity': t.quantity,
+                'trade_plan': t.trade_plan,
+                'current_phase': t.current_phase,
+                'current_sl': t.current_sl,
+                'initial_sl': t.initial_sl,
+                'status': t.status,
+                'pnl': t.pnl,
+                'pnl_pct': t.pnl_pct,
+                'exit_price': t.exit_price,
+                'exit_reason': t.exit_reason,
+                'timeframe': t.timeframe,
+                'created_at': t.createdAt.isoformat() if t.createdAt else None,
+                'updated_at': t.updatedAt.isoformat() if t.updatedAt else None
+            })
+            
+        return jsonify({
+            'success': True,
+            'history': serialized_trades
+        }), 200
+    except Exception as e:
+        return jsonify({'success': False, 'message': 'Failed to fetch trade history', 'error': str(e)}), 500

@@ -459,9 +459,9 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
                                 const atrValObj = atrRef.current.find(a => a.time === param.time);
                                 const atrValue = atrValObj ? atrValObj.value : (entry * 0.001); // fallback
                                 
-                                // Dynamic 3-phase predicted target range
+                                // Dynamic 5-phase predicted target range
                                 const predictedRange = atrValue * 4.0;
-                                const phasePcts = [0.30, 0.60, 1.00];
+                                const phasePcts = [0.20, 0.40, 0.60, 0.80, 1.00];
                                 const tps = phasePcts.map((pct, idx) => {
                                     const price = signal.type === 'BUY' ? entry + (predictedRange * pct) : entry - (predictedRange * pct);
                                     return {
@@ -490,7 +490,7 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
                                         
                                         if (signal.type === 'BUY') {
                                             // Check phase targets hit
-                                            for (let k = currentPhase; k < 3; k++) {
+                                            for (let k = currentPhase; k < 5; k++) {
                                                 if (high >= tps[k].price) {
                                                     tps[k].hit = true;
                                                     currentPhase = k + 1;
@@ -511,14 +511,14 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
                                                 } else {
                                                     exitReason = currentSL > entry ? 'Stopped in Profit' : 'Stopped in Loss';
                                                 }
-                                            } else if (currentPhase === 3) {
+                                            } else if (currentPhase === 5) {
                                                 tradeStatus = 'target_reached';
-                                                exitPrice = tps[2].price;
-                                                exitReason = 'Target 3 Reached';
+                                                exitPrice = tps[4].price;
+                                                exitReason = 'Target 5 Reached';
                                             }
                                         } else {
                                             // SELL
-                                            for (let k = currentPhase; k < 3; k++) {
+                                            for (let k = currentPhase; k < 5; k++) {
                                                 if (low <= tps[k].price) {
                                                     tps[k].hit = true;
                                                     currentPhase = k + 1;
@@ -539,10 +539,10 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
                                                 } else {
                                                     exitReason = currentSL < entry ? 'Stopped in Profit' : 'Stopped in Loss';
                                                 }
-                                            } else if (currentPhase === 3) {
+                                            } else if (currentPhase === 5) {
                                                 tradeStatus = 'target_reached';
-                                                exitPrice = tps[2].price;
-                                                exitReason = 'Target 3 Reached';
+                                                exitPrice = tps[4].price;
+                                                exitReason = 'Target 5 Reached';
                                             }
                                         }
                                         j++;
@@ -587,12 +587,12 @@ const TradingViewChart = ({ stock, interval = 'ONE_MINUTE', onCrosshairMove }) =
                                         title: `Trailed SL: ₹${currentSL.toFixed(2)}`,
                                     });
 
-                                    // Create 3-Phase TP lines with distinct shades of green
-                                    const colors = ['#81c784', '#4caf50', '#2e7d32'];
+                                    // Create 5-Phase TP lines with distinct shades of green
+                                    const colors = ['#a5d6a7', '#81c784', '#66bb6a', '#4caf50', '#2e7d32'];
                                     tps.forEach((tp, idx) => {
                                         const line = seriesRef.current.createPriceLine({
                                             price: tp.price,
-                                            color: colors[idx],
+                                            color: colors[idx] || '#4caf50',
                                             lineWidth: 1.0,
                                             lineStyle: tp.hit ? 0 : 2, // Solid if hit, Dashed if not
                                             axisLabelVisible: true,

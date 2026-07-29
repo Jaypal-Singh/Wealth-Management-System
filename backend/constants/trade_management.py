@@ -23,12 +23,11 @@ INITIAL_SL_ATR_MULTIPLIER = 1.8    # Initial SL = Entry ± (ATR × this)
 # For 1m Nifty ATR ~5-10 pts: SL = 9-18 pts (bit tight but OK with breakeven trail)
 
 # ============================================================
-# Phase Target Distribution (Reduced from 5 to 3 for intraday)
+# Phase Target Distribution (5 Phases as requested)
 # ============================================================
-# 3 phases: TP1=30%, TP2=60%, TP3=100%
-# Fewer targets = less noise, each target is more meaningful.
-NUM_PHASES = 3
-PHASE_PERCENTAGES = [0.30, 0.60, 1.00]
+# 5 phases: TP1=20%, TP2=40%, TP3=60%, TP4=80%, TP5=100%
+NUM_PHASES = 5
+PHASE_PERCENTAGES = [0.20, 0.40, 0.60, 0.80, 1.00]
 
 # ============================================================
 # Trailing SL Buffer
