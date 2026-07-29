@@ -13,7 +13,7 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
  * BuyWindow Component
  * A movable window for placing buy orders.
  */
-const BuyWindow = ({ uid, stockName = "NTPC", stockSymbol, stockPrice = 0, stockChange = 0, stockChangePercent = 0, onClose, onSwitchToSell }) => {
+const BuyWindow = ({ uid, stockName = "NTPC", stockSymbol, stockPrice = 0, stockChange = 0, stockChangePercent = 0, onClose, onSwitchToSell, exchange = "NSE" }) => {
     const { showToast } = useToast();
     const nodeRef = React.useRef(null);
     const [activeTab, setActiveTab] = useState("Regular");
@@ -62,8 +62,8 @@ const BuyWindow = ({ uid, stockName = "NTPC", stockSymbol, stockPrice = 0, stock
 
     // Subscribe to live price for this specific stock
     const dynamicStocks = React.useMemo(() => {
-        return [{ token: String(uid), name: stockName, exchange: "NSE" }];
-    }, [uid, stockName]);
+        return [{ token: String(uid), name: stockName, exchange: exchange || "NSE" }];
+    }, [uid, stockName, exchange]);
 
     const { stocks: liveStocks } = useAngelOneSocket(dynamicStocks);
     const liveStock = liveStocks?.find(s => String(s.token || s.symboltoken) === String(uid));
@@ -108,7 +108,7 @@ const BuyWindow = ({ uid, stockName = "NTPC", stockSymbol, stockPrice = 0, stock
                 tradingsymbol: stockSymbol || stockName + "-EQ", // Use passed symbol or fallback
                 symboltoken: uid,
                 transactiontype: "BUY",
-                exchange: "NSE", // Defaulting to NSE
+                exchange: exchange || "NSE",
                 ordertype: isMarket ? "MARKET" : "LIMIT",
                 producttype: productType === "INT" ? "INTRADAY" : "DELIVERY",
                 duration: "DAY",
@@ -157,15 +157,19 @@ const BuyWindow = ({ uid, stockName = "NTPC", stockSymbol, stockPrice = 0, stock
                     <div className="flex flex-col">
                         <div className="flex items-center gap-2">
                             <h2 className="text-lg font-bold text-[var(--text-primary)] tracking-wide">{stockName}</h2>
-                            <span className="text-xs bg-[var(--bg-secondary)] text-[var(--text-muted)] px-1 rounded">NSE</span>
+                            <span className="text-xs bg-[var(--bg-secondary)] text-[var(--text-muted)] px-1 rounded">{exchange}</span>
                         </div>
                         <div className="flex items-center gap-2 text-sm mt-1">
                             <span className="font-semibold text-[#00a278]">{currentLivePrice.toFixed(2)}</span>
                             <span className="text-[#f23645] text-xs">{currentLiveChange.toFixed(2)} ({currentLiveChangePercent.toFixed(2)}%)</span>
                             <input type="radio" name={`exchange-${uid}`} id={`nse-${uid}`} defaultChecked className="accent-[#00a278]" />
-                            <label htmlFor={`nse-${uid}`} className="text-xs text-[var(--text-muted)]">NSE</label>
-                            <input type="radio" name={`exchange-${uid}`} id={`bse-${uid}`} className="accent-[#00a278]" />
-                            <label htmlFor={`bse-${uid}`} className="text-xs text-[var(--text-muted)]">BSE {currentLivePrice.toFixed(2)}</label>
+                            <label htmlFor={`nse-${uid}`} className="text-xs text-[var(--text-muted)]">{exchange}</label>
+                            {exchange === "NSE" && (
+                                <>
+                                    <input type="radio" name={`exchange-${uid}`} id={`bse-${uid}`} className="accent-[#00a278]" />
+                                    <label htmlFor={`bse-${uid}`} className="text-xs text-[var(--text-muted)]">BSE {currentLivePrice.toFixed(2)}</label>
+                                </>
+                            )}
                         </div>
                     </div>
 

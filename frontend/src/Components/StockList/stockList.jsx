@@ -220,7 +220,7 @@ function StockList() {
 
     // Sync activeStocks with real-time 'stocks' from hook
     useEffect(() => {
-        if (!activeStocks || activeStocks.length === 0) return;
+        if (!Array.isArray(activeStocks) || activeStocks.length === 0) return;
 
         setActiveStocks(prevActiveStocks => {
             let hasUpdates = false;
@@ -448,7 +448,7 @@ function StockList() {
                 {/* Tabs */}
                 <div className="flex items-center justify-between px-3 py-2 text-[13px] border-b border-[var(--border-primary)]">
                     <div className="flex overflow-x-auto customscrollbar-thin gap-4 flex-1">
-                        {watchlists?.map((list) => (
+                        {Array.isArray(watchlists) && watchlists.map((list) => (
                             <span
                                 key={list?._id || list}
                                 onClick={() => setActiveWatchlist(list)}
@@ -503,7 +503,7 @@ function StockList() {
                             </div>
                         ))}
                     </div>
-                ) : activeStocks && activeStocks.length > 0 ? (
+                ) : Array.isArray(activeStocks) && activeStocks.length > 0 ? (
                     activeStocks.map((stock, index) => {
                         if (!stock || typeof stock !== 'object') return null;
 
@@ -589,7 +589,7 @@ function StockList() {
                     })
                 ) : (
                     <EmptyWatchlist
-                        hasWatchlists={watchlists && watchlists.length > 0}
+                        hasWatchlists={Array.isArray(watchlists) && watchlists.length > 0}
                         onCreateClick={() => setIsCreateModalOpen(true)}
                         onAddClick={() => {
                             if (searchRef.current) {

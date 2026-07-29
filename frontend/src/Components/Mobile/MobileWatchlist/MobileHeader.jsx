@@ -37,7 +37,7 @@ const MobileHeader = ({
             {/* Tabs */}
             <div className="flex items-center justify-between text-sm font-medium mt-2 border-b border-[var(--border-primary)] pb-0 px-4">
                 <div className="flex overflow-x-auto customscrollbar-thin gap-6 flex-1 mask-linear-fade">
-                    {watchlists.map((list) => {
+                    {Array.isArray(watchlists) && watchlists.map((list) => {
                         const isActive = activeWatchlist?._id === list._id;
                         return (
                             <div

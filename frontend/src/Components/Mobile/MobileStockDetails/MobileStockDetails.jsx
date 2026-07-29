@@ -309,11 +309,11 @@ const MobileStockDetails = () => {
                         <div className="w-12 h-1.5 bg-[var(--border-primary)] rounded-full mx-auto mb-4"></div>
                         <h3 className="text-[var(--text-primary)] font-bold text-lg mb-4 text-center">Add to Watchlist</h3>
 
-                        {allWatchlists.length === 0 ? (
+                        {(!Array.isArray(allWatchlists) || allWatchlists.length === 0) ? (
                             <div className="text-center text-[var(--text-muted)] py-6 text-sm">No watchlists found. Please create one first on the Watchlist tab.</div>
                         ) : (
                             <div className="flex flex-col gap-2 max-h-[60vh] overflow-y-auto customscrollbar mb-2 px-1">
-                                {allWatchlists.map(wl => {
+                                {Array.isArray(allWatchlists) && allWatchlists.map(wl => {
                                     const inList = wl.stocks?.some(s => String(s.token || s.symboltoken) === String(currentToken));
                                     return (
                                         <button

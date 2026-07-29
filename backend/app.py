@@ -56,6 +56,18 @@ app.register_blueprint(strategy_bp, url_prefix='/api/strategy')
 def home():
     return jsonify({'status': 'ok', 'message': 'Backend is running!'}), 200
 
+@app.route('/api/log_error', methods=['POST'])
+def log_error():
+    try:
+        data = request.get_json()
+        error_msg = data.get('error', 'Unknown error')
+        with open('frontend_error.log', 'w') as f:
+            f.write(error_msg)
+        print("FRONTEND ERROR RECEIVED AND LOGGED:", error_msg)
+        return jsonify({'status': 'logged'}), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
 # Socket.IO event handlers
 @socketio.on('connect')
 def handle_connect():

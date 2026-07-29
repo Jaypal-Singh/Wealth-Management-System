@@ -457,11 +457,11 @@ function OptionChain({ initialUnderlying }) {
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={() => setWatchlistPicker(null)}>
           <div className="bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded-lg shadow-2xl p-4 min-w-[240px]" onClick={e => e.stopPropagation()}>
             <div className="text-[13px] font-bold text-[var(--text-primary)] mb-3">Add to Watchlist</div>
-            {allWatchlists.length === 0 ? (
+            {(!Array.isArray(allWatchlists) || allWatchlists.length === 0) ? (
               <div className="text-[11px] text-[var(--text-muted)] py-2">No watchlists found. Please create one first.</div>
             ) : (
               <div className="flex flex-col gap-1 max-h-[60vh] overflow-y-auto customscrollbar pr-2">
-                {allWatchlists.map(wl => {
+                {Array.isArray(allWatchlists) && allWatchlists.map(wl => {
                   const inList = wl.stocks?.some(s => s.token === watchlistPicker?.optRaw?.token);
                   return (
                     <button

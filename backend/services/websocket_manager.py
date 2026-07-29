@@ -200,9 +200,13 @@ class WebSocketManager:
             if self.ws and self.is_connected:
                 token_list = [{'exchangeType': exch_type_id, 'tokens': tokens}]
                 logger.info(f"Sending WebSocket subscribe for {exch} (mode {sub_mode}): {tokens}")
-                self.ws.subscribe(correlation_id, sub_mode, token_list)
-                total_subscribed += len(tokens)
-                breakdown[exch] = breakdown.get(exch, 0) + len(tokens)
+                try:
+                    self.ws.subscribe(correlation_id, sub_mode, token_list)
+                    total_subscribed += len(tokens)
+                    breakdown[exch] = breakdown.get(exch, 0) + len(tokens)
+                except Exception as sub_err:
+                    logger.error(f"WebSocket subscription failed on active socket: {sub_err}")
+                    self.is_connected = False
             else:
                 logger.error("Cannot subscribe - WebSocket not connected")
 
